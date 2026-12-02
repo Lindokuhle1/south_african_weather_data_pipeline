@@ -104,3 +104,63 @@ def test_weather_measurement_insert(db_engine):
             "DELETE FROM cities WHERE city_id = %s",
             (city_id,)
         )
+
+
+def test_duplicate_weather_measurement_updates_existing_record(db_engine):
+    city = {
+        "name": "Duplicate Test City",
+        "latitude": -32.0000,
+        "longitude": 27.0000,
+    }
+
+    measured_at = pd.Timestamp("2026-12-01T10:00:00Z")
+
+    first_data = pd.DataFrame([{
+        "measured_at": measured_at,
+        "temperature_c": 20.0,
+        "relative_humidity": 60,
+        "wind_speed_kmh": 10.0,
+        "precipitation_mm": 0.0,
+        "weather_code": 1,
+    }])
+
+    updated_data = pd.DataFrame([{
+        "measured_at": measured_at,
+        "temperature_c": 25.0,
+        "relative_humidity": 55,
+        "wind_speed_kmh": 12.0,
+        "precipitation_mm": 0.2,
+        "weather_code": 2,
+    }])
+
+    with db_engine.begin() as connection:
+        city_id = upsert_city(connection, city)
+
+        insert_weather_measurements(
+            connection, first_data, city_id
+        )
+
+        insert_weather_measurements(
+            connection, updated_data, city_id
+        )
+
+        result = connection.exec_driver_sql(
+            """
+            SELECT temperature_c
+            FROM weather_measurements
+            WHERE city_id = %s
+              AND measured_at = %s
+            """,
+            (city_id, measured_at.to_pydatetime())
+        ).scalar_one()
+
+        assert float(result) == 25.0
+
+        connection.exec_driver_sql(
+            "DELETE FROM weather_measurements WHERE city_id = %s",
+            (city_id,)
+        )
+        connection.exec_driver_sql(
+            "DELETE FROM cities WHERE city_id = %s",
+            (city_id,)
+        )
