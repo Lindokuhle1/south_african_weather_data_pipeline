@@ -1,4 +1,6 @@
 
+import sys
+
 from src.extraction.cities import CITIES
 from src.extraction.weather_client import fetch_weather
 from src.transformation.transform import transform_weather
@@ -16,11 +18,16 @@ from src.utils.logger import get_logger
 
 
 logger = get_logger("weather_pipeline")
+
 SOURCE = "Open-Meteo API"
 
 
 def run_pipeline():
     engine = get_database_engine()
+
+    successful_cities = 0
+    failed_cities = 0
+    total_records_loaded = 0
 
     logger.info("=" * 55)
     logger.info("SOUTH AFRICA WEATHER DATA PIPELINE")
@@ -35,37 +42,21 @@ def run_pipeline():
             records_loaded = 0
 
             try:
-                # Register city and create ingestion record.
                 with engine.begin() as connection:
                     city_id = upsert_city(connection, city)
-
                     ingestion_id = start_ingestion(
-                        connection,
-                        SOURCE,
-                        city_id,
+                        connection, SOURCE, city_id
                     )
 
-                # Extract
                 raw_data = fetch_weather(city)
-                logger.info("Extraction successful: %s", city["name"])
 
-                # Transform
                 df = transform_weather(raw_data, city)
-                logger.info(
-                    "Transformation successful: %s records",
-                    len(df),
-                )
 
-                # Validate
                 validate_weather_data(df)
-                logger.info("Data quality validation successful")
 
-                # Load and mark ingestion successful atomically.
                 with engine.begin() as connection:
                     records_loaded = insert_weather_measurements(
-                        connection,
-                        df,
-                        city_id,
+                        connection, df, city_id
                     )
 
                     finish_ingestion(
@@ -75,14 +66,20 @@ def run_pipeline():
                         records_loaded,
                     )
 
+                successful_cities += 1
+                total_records_loaded += records_loaded
+
                 logger.info(
-                    "Loading successful: %s records",
+                    "%s completed successfully: %s records",
+                    city["name"],
                     records_loaded,
                 )
 
             except Exception as error:
+                failed_cities += 1
+
                 logger.exception(
-                    "Pipeline failed for %s",
+                    "Pipeline failed for city: %s",
                     city["name"],
                 )
 
@@ -104,8 +101,20 @@ def run_pipeline():
     finally:
         engine.dispose()
 
-    logger.info("Pipeline execution completed.")
+    logger.info("=" * 55)
+    logger.info("PIPELINE EXECUTION SUMMARY")
+    logger.info("Successful cities: %s", successful_cities)
+    logger.info("Failed cities: %s", failed_cities)
+    logger.info("Total records loaded: %s", total_records_loaded)
+    logger.info("=" * 55)
+
+    if failed_cities > 0:
+        logger.error("Pipeline completed with failures.")
+        return 1
+
+    logger.info("Pipeline completed successfully.")
+    return 0
 
 
 if __name__ == "__main__":
-    run_pipeline()
+    sys.exit(run_pipeline())
