@@ -1,0 +1,26 @@
+
+services:
+  postgres:
+    image: postgres:16
+    container_name: weather_postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: weather_analytics
+      POSTGRES_USER: weather_admin
+      POSTGRES_PASSWORD: weather_dev_password
+
+    ports:
+      - "5435:5432"
+
+    volumes:
+      - weather_postgres_data:/var/lib/postgresql/data
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U weather_admin -d weather_analytics"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  weather_postgres_data:
