@@ -5,3 +5,4 @@ psycopg[binary]>=3.2,<4
 python-dotenv
 APScheduler>=3.10,<4
 pytest
+alembic>=1.14,<2
