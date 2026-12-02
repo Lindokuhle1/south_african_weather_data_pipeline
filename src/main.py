@@ -1,4 +1,6 @@
 
+from sqlalchemy import engine
+
 from src.extraction.cities import CITIES
 from src.extraction.weather_client import fetch_weather
 from src.transformation.transform import transform_weather
@@ -7,6 +9,7 @@ from src.loading.database import get_database_engine
 from src.loading.city_repository import upsert_city
 from src.loading.weather_repository import insert_weather_measurements
 from src.loading.ingestion_repository import log_ingestion
+from src.validation.weather_validator import validate_weather_data
 
 
 BASE_URL = "Open-Meteo API"
@@ -38,6 +41,9 @@ def run_pipeline():
                 df = transform_weather(raw_data, city)
 
                 print(f"Transformation successful: {len(df)} records")
+                validate_weather_data(df)
+                print("Data quality validation successful")
+                
 
                 # 3. Load
                 with engine.begin() as connection:
