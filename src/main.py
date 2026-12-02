@@ -11,9 +11,12 @@ from src.loading.weather_repository import insert_weather_measurements
 from src.loading.ingestion_repository import log_ingestion
 from src.validation.weather_validator import validate_weather_data
 
+from src.utils.logger import get_logger
+
 
 BASE_URL = "Open-Meteo API"
 
+logger = get_logger("weather_pipeline")
 
 def run_pipeline():
 
@@ -35,7 +38,7 @@ def run_pipeline():
                 # 1. Extract
                 raw_data = fetch_weather(city)
 
-                print("Extraction successful")
+                logger.info("Extraction successful")
 
                 # 2. Transform
                 df = transform_weather(raw_data, city)
