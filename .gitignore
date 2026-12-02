@@ -1,9 +1,27 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
 
-.venv/
+# Python
 __pycache__/
 *.py[cod]
-.env
+*.egg-info/
+.venv/
+venv/
+
+# Testing
 .pytest_cache/
 .coverage
+htmlcov/
+
+# Logs
 logs/
+*.log
+
+# IDE
+.idea/
+.vscode/
+
+# OS
 .DS_Store
