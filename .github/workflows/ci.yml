@@ -1,0 +1,83 @@
+
+name: Weather Pipeline CI
+
+on:
+  push:
+    branches:
+      - main
+      - develop
+
+  pull_request:
+    branches:
+      - main
+      - develop
+
+jobs:
+  test:
+    name: Run Automated Tests
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: weather_analytics
+          POSTGRES_USER: weather_admin
+          POSTGRES_PASSWORD: weather_dev_password
+        ports:
+          - 5435:5432
+        options: >-
+          --health-cmd "pg_isready -U weather_admin -d weather_analytics"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      DB_HOST: localhost
+      DB_PORT: 5435
+      DB_NAME: weather_analytics
+      DB_USER: weather_admin
+      DB_PASSWORD: weather_dev_password
+      OPEN_METEO_BASE_URL: https://api.open-meteo.com/v1/forecast
+      SCHEDULER_TIMEZONE: Africa/Johannesburg
+      SCHEDULER_HOUR: 6
+      SCHEDULER_MINUTE: 0
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Initialise database schema
+        run: |
+          PGPASSWORD=weather_dev_password psql \
+            -h localhost \
+            -p 5435 \
+            -U weather_admin \
+            -d weather_analytics \
+            -f sql/schema.sql
+
+      - name: Apply database migrations
+        run: |
+          PGPASSWORD=weather_dev_password psql \
+            -h localhost \
+            -p 5435 \
+            -U weather_admin \
+            -d weather_analytics \
+            -c "ALTER TABLE ingestion_logs ADD COLUMN IF NOT EXISTS duration_seconds NUMERIC(12, 3);"
+
+      - name: Run unit tests
+        run: python -m pytest -v tests/unit/
+
+      - name: Run integration tests
+        run: python -m pytest -v tests/integration/
