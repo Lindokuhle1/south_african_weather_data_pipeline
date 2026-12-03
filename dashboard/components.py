@@ -288,3 +288,61 @@ def render_aggregated_humidity_chart(data, granularity):
         fig,
         use_container_width=True,
     )
+
+def render_aggregated_temperature_chart(data, granularity):
+    import plotly.express as px
+    import streamlit as st
+
+    if data.empty:
+        st.info("No aggregated temperature data available.")
+        return
+
+    fig = px.line(
+        data,
+        x="measured_period",
+        y="avg_temperature",
+        color="city_name",
+        markers=True,
+        title=f"Average Temperature - {granularity.title()}",
+        labels={
+            "measured_period": "Period",
+            "avg_temperature": "Temperature (°C)",
+            "city_name": "City"
+        }
+    )
+
+    fig.update_layout(
+        hovermode="x unified",
+        legend_title="City"
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+def render_aggregated_humidity_chart(data, granularity):
+    import plotly.express as px
+    import streamlit as st
+
+    if data.empty:
+        st.info("No aggregated humidity data available.")
+        return
+
+    fig = px.line(
+        data,
+        x="measured_period",
+        y="avg_humidity",
+        color="city_name",
+        markers=True,
+        title=f"Average Humidity - {granularity.title()}",
+        labels={
+            "measured_period": "Period",
+            "avg_humidity": "Humidity (%)",
+            "city_name": "City"
+        }
+    )
+
+    fig.update_layout(
+        hovermode="x unified",
+        legend_title="City"
+    )
+
+    st.plotly_chart(fig, use_container_width=True)

@@ -8,6 +8,11 @@ from dashboard.queries import (
     get_weather_aggregated,
 )
 
+from dashboard.components import (
+    render_aggregated_temperature_chart,
+    render_aggregated_humidity_chart,
+)
+
 from dashboard.queries import (
     get_weather_summary,
     get_weather_timeseries,
@@ -32,6 +37,8 @@ from dashboard.queries import (
 import sys
 
 import streamlit as st
+
+
 
 @st.cache_data(ttl=60)
 def load_aggregated_weather(start, end, city, interval):
@@ -469,3 +476,15 @@ try:
 except Exception as error:
     st.error(f"Could not load aggregated weather data: {error}")
     aggregated_weather = pd.DataFrame()
+
+st.subheader("Aggregated Weather Trends")
+
+render_aggregated_temperature_chart(
+    aggregated_weather,
+    selected_granularity
+)
+
+render_aggregated_humidity_chart(
+    aggregated_weather,
+    selected_granularity
+)
