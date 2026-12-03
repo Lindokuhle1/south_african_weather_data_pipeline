@@ -396,3 +396,13 @@ def get_weather_aggregated(
         "end_date": end_date,
         "city": city,
     })
+
+def get_weather_date_range():
+    query = """
+        SELECT
+            MIN(measured_at) AS min_date,
+            MAX(measured_at) AS max_date
+        FROM weather_measurements
+    """
+
+    return execute_query(query)

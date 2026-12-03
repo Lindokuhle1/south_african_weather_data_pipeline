@@ -2,7 +2,7 @@
 from datetime import date, timedelta
 from pathlib import Path
 from turtle import pd
-
+from dashboard.queries import get_weather_date_range
 from dashboard.queries import (
     # Keep your existing imports
     get_weather_aggregated,
@@ -38,6 +38,20 @@ import sys
 
 import streamlit as st
 
+
+date_range_data = get_weather_date_range()
+
+if date_range_data.empty or date_range_data.iloc[0]["min_date"] is None:
+    st.warning("No weather data is available.")
+    st.stop()
+
+min_available_date = pd.to_datetime(
+    date_range_data.iloc[0]["min_date"]
+).date()
+
+max_available_date = pd.to_datetime(
+    date_range_data.iloc[0]["max_date"]
+).date()
 
 
 @st.cache_data(ttl=60)
