@@ -1,8 +1,19 @@
 
 import hashlib
+import hmac
+import os
 import secrets
+
+
+from urllib.parse import quote
+from src.auth.email_service import send_email
+from urllib.parse import quote
+
+from src.auth.email_service import send_email
+
 from datetime import datetime, timedelta, timezone
 
+from dotenv import load_dotenv
 from sqlalchemy.exc import IntegrityError
 
 from src.auth.permissions import (
@@ -14,13 +25,19 @@ from src.auth.permissions import (
 from src.auth.repository import (
     create_invitation as save_invitation,
     get_user_by_email,
+    verify_invitation_otp,
     activate_invitation as activate_user_invitation,
+    revoke_invitation,
 )
 
 from src.auth.security import hash_password
 
 
+load_dotenv()
+
 INVITATION_EXPIRY_HOURS = 24
+OTP_EXPIRY_MINUTES = 10
+OTP_MAX_ATTEMPTS = 5
 
 
 def _validate_email(email: str) -> str:
@@ -38,47 +55,84 @@ def _validate_email(email: str) -> str:
 
 
 def _hash_token(token: str) -> str:
-    """Return the SHA-256 hash of an invitation token."""
+    """Hash an invitation token."""
 
-    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    return hashlib.sha256(
+        token.encode("utf-8")
+    ).hexdigest()
+
+
+def _hash_otp(otp: str) -> str:
+    """Hash an OTP using the private application secret."""
+
+    secret = os.getenv("OTP_SECRET")
+
+    if not secret:
+        raise RuntimeError(
+            "OTP_SECRET is not configured."
+        )
+
+    return hmac.new(
+        secret.encode("utf-8"),
+        otp.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def create_user_invitation(
     actor: dict,
     email: str,
-    role: str = "viewer",
+    role: str,
+    city_id: int,
 ):
-    """Create a secure invitation for a new user."""
+    """Create an invitation with a token, OTP and city assignment."""
 
     require_permission(actor, Permission.CREATE_USERS)
 
     email = _validate_email(email)
 
-    valid_roles = {item.value for item in Role}
+    if not city_id:
+        raise ValueError("Select a city for this user.")
+
+    valid_roles = {
+        item.value for item in Role
+    }
 
     if role not in valid_roles:
         raise ValueError("Invalid role.")
 
     if role == Role.ADMIN.value:
-        require_permission(actor, Permission.ASSIGN_ADMIN)
+        require_permission(
+            actor,
+            Permission.ASSIGN_ADMIN,
+        )
 
     if role == Role.SUPER_ADMIN.value:
-        require_permission(actor, Permission.MANAGE_SUPER_ADMINS)
+        require_permission(
+            actor,
+            Permission.MANAGE_SUPER_ADMINS,
+        )
 
     if get_user_by_email(email):
         raise ValueError(
             "An account with this email already exists."
         )
 
-    # Generate a cryptographically secure token.
     token = secrets.token_urlsafe(32)
 
-    # Store only the token hash in PostgreSQL.
-    token_hash = _hash_token(token)
+    otp = f"{secrets.randbelow(1_000_000):06d}"
 
-    expires_at = (
-        datetime.now(timezone.utc)
-        + timedelta(hours=INVITATION_EXPIRY_HOURS)
+    token_hash = _hash_token(token)
+    otp_hash = _hash_otp(otp)
+
+    now = datetime.now(timezone.utc)
+
+    expires_at = now + timedelta(
+        hours=INVITATION_EXPIRY_HOURS
+    )
+
+    otp_expires_at = now + timedelta(
+        minutes=OTP_EXPIRY_MINUTES
     )
 
     try:
@@ -86,7 +140,10 @@ def create_user_invitation(
             email=email,
             role=role,
             token_hash=token_hash,
+            otp_hash=otp_hash,
             expires_at=expires_at,
+            otp_expires_at=otp_expires_at,
+            city_id=city_id,
             created_by=actor["user_id"],
         )
 
@@ -95,12 +152,43 @@ def create_user_invitation(
             "An invitation for this email could not be created."
         ) from None
 
-    # The raw token is returned once for email delivery.
-    # Never store or log it.
     return {
         "invitation": invitation,
         "token": token,
+        "otp": otp,
     }
+
+
+def verify_user_invitation_otp(
+    token: str,
+    otp: str,
+) -> bool:
+    """Verify the six-digit invitation OTP."""
+
+    if not token or not otp:
+        raise ValueError(
+            "Invitation token and OTP are required."
+        )
+
+    if not otp.isdigit() or len(otp) != 6:
+        raise ValueError(
+            "Enter a valid six-digit OTP."
+        )
+
+    token_hash = _hash_token(token)
+    otp_hash = _hash_otp(otp)
+
+    verified = verify_invitation_otp(
+        token_hash=token_hash,
+        otp_hash=otp_hash,
+    )
+
+    if not verified:
+        raise ValueError(
+            "The OTP is invalid, expired, or the maximum number of attempts has been reached."
+        )
+
+    return True
 
 
 def activate_user_account(
@@ -108,7 +196,7 @@ def activate_user_account(
     password: str,
     confirm_password: str,
 ):
-    """Activate an invited account using its invitation token."""
+    """Activate an account after successful OTP verification."""
 
     if not token or not password or not confirm_password:
         raise ValueError("All fields are required.")
@@ -129,7 +217,6 @@ def activate_user_account(
         )
 
     token_hash = _hash_token(token)
-
     password_hash = hash_password(password)
 
     try:
@@ -146,7 +233,8 @@ def activate_user_account(
 
     if not user:
         raise ValueError(
-            "This invitation is invalid, expired, or has already been used."
+            "This invitation is invalid, expired, "
+            "or has not passed OTP verification."
         )
 
     return {
@@ -154,4 +242,102 @@ def activate_user_account(
         "email": user["email"],
         "role": user["role"],
         "is_active": user["is_active"],
+    }
+
+
+
+def create_and_send_invitation(
+    actor: dict,
+    email: str,
+    role: str,
+    city_id: int,
+):
+    """
+    Create an invitation and email its activation credentials.
+
+    Revoke the invitation if email delivery fails.
+    """
+
+    app_base_url = os.getenv("APP_BASE_URL")
+
+    if not app_base_url:
+        raise RuntimeError(
+            "APP_BASE_URL is not configured."
+        )
+
+    app_base_url = app_base_url.rstrip("/")
+
+    result = create_user_invitation(
+        actor=actor,
+        email=email,
+        role=role,
+        city_id=city_id,
+    )
+
+    token = result["token"]
+    otp = result["otp"]
+
+    token_hash = _hash_token(token)
+
+    activation_url = (
+        f"{app_base_url}/?page=activate"
+        f"&token={quote(token, safe='')}"
+    )
+
+    subject = "Weather Analytics - Account Activation"
+
+    body = f"""
+Hello,
+
+An administrator has invited you to access the
+South African Weather Analytics platform.
+
+To activate your account:
+
+1. Open the activation link below.
+2. Enter the six-digit OTP.
+3. Create and confirm your password.
+
+Activation link:
+{activation_url}
+
+Your six-digit OTP:
+{otp}
+
+Security information:
+- This invitation expires in 24 hours.
+- The OTP expires in 10 minutes.
+- You have a maximum of 5 OTP verification attempts.
+- Do not share this email or its activation credentials.
+
+If you were not expecting this invitation, ignore this email.
+
+South African Weather Analytics Team
+""".strip()
+
+    try:
+        send_email(
+            recipient=email,
+            subject=subject,
+            body=body,
+        )
+
+    except Exception as exc:
+        try:
+            revoke_invitation(token_hash)
+        except Exception:
+            pass
+
+        raise RuntimeError(
+            "Invitation was created but email delivery failed. "
+            "The invitation has been revoked where possible. "
+            "Please try again."
+        ) from exc
+
+    return {
+        "invitation": result["invitation"],
+        "email": email,
+        "role": role,
+        "city_id": city_id,
+        "email_sent": True,
     }

@@ -1,10 +1,22 @@
-from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import pytest
 
 from src.auth.invitation_service import (
     create_user_invitation,
+    create_and_send_invitation,
+    verify_user_invitation_otp,
+    activate_user_account,
+)
+
+
+from unittest.mock import patch
+
+import pytest
+
+from src.auth.invitation_service import (
+    create_user_invitation,
+    verify_user_invitation_otp,
     activate_user_account,
 )
 
@@ -19,6 +31,10 @@ def super_admin():
     }
 
 
+# --------------------------------------------------
+# INVITATION CREATION
+# --------------------------------------------------
+
 def test_create_user_invitation_success(super_admin):
     with (
         patch(
@@ -28,27 +44,40 @@ def test_create_user_invitation_success(super_admin):
         patch(
             "src.auth.invitation_service.save_invitation"
         ) as save_invitation,
+        patch(
+            "src.auth.invitation_service.secrets.randbelow",
+            return_value=123456,
+        ),
+        patch(
+            "src.auth.invitation_service._hash_otp",
+            return_value="hashed-otp",
+        ),
     ):
         save_invitation.return_value = {
             "invitation_id": 1,
             "email": "newuser@example.com",
             "role": "viewer",
+            "city_id": 2,
         }
 
         result = create_user_invitation(
             actor=super_admin,
             email="NewUser@example.com",
             role="viewer",
+            city_id=2,
         )
 
     assert result["invitation"]["email"] == "newuser@example.com"
     assert result["token"]
+    assert result["otp"] == "123456"
 
     saved_arguments = save_invitation.call_args.kwargs
 
     assert saved_arguments["email"] == "newuser@example.com"
     assert saved_arguments["role"] == "viewer"
+    assert saved_arguments["city_id"] == 2
     assert saved_arguments["created_by"] == 1
+    assert saved_arguments["otp_hash"] == "hashed-otp"
     assert saved_arguments["token_hash"] != result["token"]
 
 
@@ -62,6 +91,7 @@ def test_create_invitation_rejects_existing_user(super_admin):
                 actor=super_admin,
                 email="existing@example.com",
                 role="viewer",
+                city_id=2,
             )
 
 
@@ -75,8 +105,77 @@ def test_create_invitation_rejects_invalid_role(super_admin):
                 actor=super_admin,
                 email="newuser@example.com",
                 role="invalid_role",
+                city_id=2,
             )
 
+
+def test_create_invitation_rejects_missing_city(super_admin):
+    with pytest.raises(ValueError, match="Select a city"):
+        create_user_invitation(
+            actor=super_admin,
+            email="newuser@example.com",
+            role="viewer",
+            city_id=None,
+        )
+
+
+# --------------------------------------------------
+# OTP VERIFICATION
+# --------------------------------------------------
+
+def test_verify_invitation_otp_success():
+    with (
+        patch(
+            "src.auth.invitation_service._hash_otp",
+            return_value="hashed-otp",
+        ),
+        patch(
+            "src.auth.invitation_service.verify_invitation_otp",
+            return_value=True,
+        ) as verify_otp,
+    ):
+        result = verify_user_invitation_otp(
+            token="valid-token",
+            otp="123456",
+        )
+
+    assert result is True
+
+    verify_otp.assert_called_once_with(
+        token_hash=verify_otp.call_args.kwargs["token_hash"],
+        otp_hash="hashed-otp",
+    )
+
+
+def test_verify_invitation_otp_rejects_invalid_otp():
+    with pytest.raises(ValueError, match="six-digit OTP"):
+        verify_user_invitation_otp(
+            token="valid-token",
+            otp="123",
+        )
+
+
+def test_verify_invitation_otp_rejects_wrong_otp():
+    with (
+        patch(
+            "src.auth.invitation_service._hash_otp",
+            return_value="hashed-wrong-otp",
+        ),
+        patch(
+            "src.auth.invitation_service.verify_invitation_otp",
+            return_value=False,
+        ),
+    ):
+        with pytest.raises(ValueError, match="OTP is invalid"):
+            verify_user_invitation_otp(
+                token="valid-token",
+                otp="999999",
+            )
+
+
+# --------------------------------------------------
+# ACCOUNT ACTIVATION
+# --------------------------------------------------
 
 def test_activate_user_account_success():
     with (
@@ -142,3 +241,112 @@ def test_activate_user_account_rejects_invalid_invitation():
                 password="StrongPassword123",
                 confirm_password="StrongPassword123",
             )
+
+
+
+# --------------------------------------------------
+# INVITATION EMAIL DELIVERY
+# --------------------------------------------------
+
+def test_create_and_send_invitation_success(super_admin):
+    invitation = {
+        "invitation_id": 10,
+        "email": "newuser@example.com",
+        "role": "viewer",
+        "city_id": 2,
+    }
+
+    created_result = {
+        "invitation": invitation,
+        "token": "test-invitation-token",
+        "otp": "123456",
+    }
+
+    with (
+        patch(
+            "src.auth.invitation_service.os.getenv",
+            return_value="http://localhost:8501",
+        ),
+        patch(
+            "src.auth.invitation_service.create_user_invitation",
+            return_value=created_result,
+        ) as create_invitation,
+        patch(
+            "src.auth.invitation_service.send_email",
+        ) as send_email,
+    ):
+        result = create_and_send_invitation(
+            actor=super_admin,
+            email="newuser@example.com",
+            role="viewer",
+            city_id=2,
+        )
+
+    create_invitation.assert_called_once_with(
+        actor=super_admin,
+        email="newuser@example.com",
+        role="viewer",
+        city_id=2,
+    )
+
+    send_email.assert_called_once()
+
+    email_arguments = send_email.call_args.kwargs
+
+    assert email_arguments["recipient"] == "newuser@example.com"
+    assert "123456" in email_arguments["body"]
+    assert "test-invitation-token" in email_arguments["body"]
+
+    assert result["email"] == "newuser@example.com"
+    assert result["email_sent"] is True
+    assert result["role"] == "viewer"
+    assert result["city_id"] == 2
+
+    # Raw credentials must not be returned to the admin.
+    assert "token" not in result
+    assert "otp" not in result
+
+
+def test_create_and_send_invitation_revokes_on_email_failure(
+    super_admin,
+):
+    created_result = {
+        "invitation": {
+            "invitation_id": 11,
+            "email": "newuser@example.com",
+            "role": "viewer",
+            "city_id": 2,
+        },
+        "token": "test-invitation-token",
+        "otp": "123456",
+    }
+
+    with (
+        patch(
+            "src.auth.invitation_service.os.getenv",
+            return_value="http://localhost:8501",
+        ),
+        patch(
+            "src.auth.invitation_service.create_user_invitation",
+            return_value=created_result,
+        ),
+        patch(
+            "src.auth.invitation_service.send_email",
+            side_effect=RuntimeError("SMTP connection failed"),
+        ),
+        patch(
+            "src.auth.invitation_service.revoke_invitation",
+        ) as revoke_invitation,
+    ):
+        with pytest.raises(
+            RuntimeError,
+            match="email delivery failed",
+        ):
+            create_and_send_invitation(
+                actor=super_admin,
+                email="newuser@example.com",
+                role="viewer",
+                city_id=2,
+            )
+
+from src.auth.invitation_service import _hash_token
