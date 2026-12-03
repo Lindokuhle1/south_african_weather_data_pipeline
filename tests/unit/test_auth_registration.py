@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+
 from src.auth import service
 
 from src.auth.repository import (
