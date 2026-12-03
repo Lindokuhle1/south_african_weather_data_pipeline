@@ -6,3 +6,5 @@ python-dotenv
 APScheduler>=3.10,<4
 pytest
 alembic>=1.14,<2
+streamlit
+plotly
