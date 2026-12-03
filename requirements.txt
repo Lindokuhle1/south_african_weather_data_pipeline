@@ -8,3 +8,4 @@ pytest
 alembic>=1.14,<2
 streamlit
 plotly
+bcrypt>=4.2,<6.0
