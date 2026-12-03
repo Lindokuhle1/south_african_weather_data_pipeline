@@ -1,123 +1,31 @@
 
+import sys
 from datetime import date, timedelta
 from pathlib import Path
-from turtle import pd
-from dashboard.queries import get_weather_date_range
-from dashboard.queries import (
-    # Keep your existing imports
-    get_weather_aggregated,
-)
 
-from dashboard.components import (
-    render_aggregated_temperature_chart,
-    render_aggregated_humidity_chart,
-)
-
-from dashboard.queries import (
-    get_weather_summary,
-    get_weather_timeseries,
-    get_daily_weather_trends,
-    get_city_comparison,
-    get_precipitation_analysis,
-    get_ingestion_status,
-    get_data_quality_summary,
-    get_weather_aggregated,
-)
-
-from dashboard.exports import (
-    export_weather_csv,
-    export_city_summary_csv,
-)
-
-from dashboard.queries import (
-    get_weather_measurements_paginated,
-    get_weather_measurements_count,
-)
-
-import sys
-
+import pandas as pd
 import streamlit as st
 
 
-date_range_data = get_weather_date_range()
+# --------------------------------------------------
+# PROJECT PATH
+# --------------------------------------------------
 
-if date_range_data.empty or date_range_data.iloc[0]["min_date"] is None:
-    st.warning("No weather data is available.")
-    st.stop()
-
-min_available_date = pd.to_datetime(
-    date_range_data.iloc[0]["min_date"]
-).date()
-
-max_available_date = pd.to_datetime(
-    date_range_data.iloc[0]["max_date"]
-).date()
-
-
-@st.cache_data(ttl=60)
-def load_aggregated_weather(start, end, city, interval):
-    return get_weather_aggregated(
-        start_date=start,
-        end_date=end,
-        city=city,
-        interval=interval
-    )
-
-@st.cache_data(ttl=60)
-def load_aggregated_weather(start, end, city, interval):
-    return get_weather_aggregated(
-        start_date=start,
-        end_date=end,
-        city=city,
-        interval=interval,
-    )
-
-
-st.sidebar.subheader("Chart Configuration")
-
-aggregation_options = {
-    "Hourly": "hour",
-    "Daily": "day",
-    "Weekly": "week",
-    "Monthly": "month",
-}
-
-selected_granularity = st.sidebar.selectbox(
-    "Aggregation Interval",
-    options=list(aggregation_options.keys()),
-    index=1,
-)
-
-aggregation_interval = aggregation_options[selected_granularity]
-
-
-@st.cache_data(ttl=60)
-def load_weather_page(start, end, city, page, page_size):
-    return get_weather_measurements_paginated(
-        start_date=start,
-        end_date=end,
-        city=city,
-        page=page,
-        page_size=page_size,
-    )
-
-
-@st.cache_data(ttl=60)
-def load_weather_count(start, end, city):
-    result = get_weather_measurements_count(
-        start_date=start,
-        end_date=end,
-        city=city,
-    )
-
-    return int(result.iloc[0]["total_records"])
-
-
-# Ensure the project root is available for imports.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+
+# --------------------------------------------------
+# PROJECT IMPORTS
+# --------------------------------------------------
+
+from dashboard.auth_ui import (
+    render_login_page,
+    render_signup_page,
+    render_logout_button,
+)
 
 from dashboard.components import (
     render_kpis,
@@ -129,9 +37,17 @@ from dashboard.components import (
     render_data_quality,
     render_ingestion_status,
     render_weather_table,
+    render_aggregated_temperature_chart,
+    render_aggregated_humidity_chart,
+)
+
+from dashboard.exports import (
+    export_weather_csv,
+    export_city_summary_csv,
 )
 
 from dashboard.queries import (
+    get_weather_date_range,
     get_weather_summary,
     get_weather_timeseries,
     get_daily_weather_trends,
@@ -139,12 +55,15 @@ from dashboard.queries import (
     get_precipitation_analysis,
     get_ingestion_status,
     get_data_quality_summary,
+    get_weather_aggregated,
+    get_weather_measurements_paginated,
+    get_weather_measurements_count,
 )
-
 
 
 # --------------------------------------------------
 # PAGE CONFIGURATION
+# Must be the first Streamlit command
 # --------------------------------------------------
 
 st.set_page_config(
@@ -153,6 +72,73 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded",
 )
+
+
+# --------------------------------------------------
+# SESSION STATE
+# --------------------------------------------------
+
+if "authenticated" not in st.session_state:
+    st.session_state["authenticated"] = False
+
+if "user" not in st.session_state:
+    st.session_state["user"] = None
+
+if "auth_page" not in st.session_state:
+    st.session_state["auth_page"] = "login"
+
+if "weather_page" not in st.session_state:
+    st.session_state["weather_page"] = 1
+
+
+# --------------------------------------------------
+# AUTHENTICATION GUARD
+# --------------------------------------------------
+
+if not st.session_state["authenticated"]:
+
+    # Hide dashboard sidebar before login
+    st.markdown(
+        """
+        <style>
+            [data-testid="stSidebar"] {
+                display: none;
+            }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    if st.session_state["auth_page"] == "signup":
+
+        render_signup_page()
+
+        if st.button("Back to Login", use_container_width=True):
+            st.session_state["auth_page"] = "login"
+            st.rerun()
+
+    else:
+        render_login_page()
+
+    # Stop execution before dashboard queries
+    st.stop()
+
+
+# --------------------------------------------------
+# AUTHENTICATED USER
+# --------------------------------------------------
+
+current_user = st.session_state["user"]
+
+st.sidebar.success(
+    f"Logged in as: {current_user['email']}"
+)
+
+st.sidebar.caption(
+    f"Role: {current_user['role'].title()}"
+)
+
+render_logout_button()
 
 
 # --------------------------------------------------
@@ -170,6 +156,34 @@ st.divider()
 
 
 # --------------------------------------------------
+# DATABASE DATE RANGE
+# --------------------------------------------------
+
+try:
+    date_range_data = get_weather_date_range()
+
+    if (
+        date_range_data.empty
+        or date_range_data.iloc[0]["min_date"] is None
+    ):
+        st.warning("No weather data is currently available.")
+        st.stop()
+
+    min_available_date = pd.to_datetime(
+        date_range_data.iloc[0]["min_date"]
+    ).date()
+
+    max_available_date = pd.to_datetime(
+        date_range_data.iloc[0]["max_date"]
+    ).date()
+
+except Exception as error:
+    st.error("Unable to retrieve the available weather date range.")
+    st.exception(error)
+    st.stop()
+
+
+# --------------------------------------------------
 # SIDEBAR FILTERS
 # --------------------------------------------------
 
@@ -177,22 +191,35 @@ st.sidebar.header("Dashboard Filters")
 
 today = date.today()
 
+default_end_date = min(today, max_available_date)
+
+default_start_date = max(
+    min_available_date,
+    default_end_date - timedelta(days=7),
+)
+
 start_date = st.sidebar.date_input(
     "Start Date",
-    value=today - timedelta(days=7),
+    value=default_start_date,
+    min_value=min_available_date,
+    max_value=max_available_date,
 )
 
 end_date = st.sidebar.date_input(
     "End Date",
-    value=today,
+    value=default_end_date,
+    min_value=min_available_date,
+    max_value=max_available_date,
 )
 
 if start_date > end_date:
     st.sidebar.error("Start date cannot be after end date.")
     st.stop()
 
-# Add one day because the SQL end-date filter is exclusive.
+
+# SQL end-date filtering is exclusive.
 query_end_date = end_date + timedelta(days=1)
+
 
 city_options = [
     "All Cities",
@@ -209,28 +236,76 @@ selected_city = st.sidebar.selectbox(
 )
 
 city_filter = (
-    None if selected_city == "All Cities" else selected_city
-)
-
-st.sidebar.divider()
-
-st.sidebar.caption(
-    "Dates are interpreted in the database timestamp timezone."
+    None
+    if selected_city == "All Cities"
+    else selected_city
 )
 
 
 # --------------------------------------------------
-# DATABASE QUERIES
+# CHART CONFIGURATION
+# --------------------------------------------------
+
+st.sidebar.divider()
+
+st.sidebar.subheader("Chart Configuration")
+
+aggregation_options = {
+    "Hourly": "hour",
+    "Daily": "day",
+    "Weekly": "week",
+    "Monthly": "month",
+}
+
+selected_granularity = st.sidebar.selectbox(
+    "Aggregation Interval",
+    options=list(aggregation_options.keys()),
+    index=1,
+)
+
+aggregation_interval = aggregation_options[
+    selected_granularity
+]
+
+
+# --------------------------------------------------
+# DATABASE QUERY FUNCTIONS
 # --------------------------------------------------
 
 @st.cache_data(ttl=60)
 def load_dashboard_data(start, end, city):
-    summary = get_weather_summary(start, end, city)
-    timeseries = get_weather_timeseries(start, end, city)
-    daily_trends = get_daily_weather_trends(start, end, city)
-    city_comparison = get_city_comparison(start, end)
-    precipitation = get_precipitation_analysis(start, end, city)
+
+    summary = get_weather_summary(
+        start,
+        end,
+        city,
+    )
+
+    timeseries = get_weather_timeseries(
+        start,
+        end,
+        city,
+    )
+
+    daily_trends = get_daily_weather_trends(
+        start,
+        end,
+        city,
+    )
+
+    city_comparison = get_city_comparison(
+        start,
+        end,
+    )
+
+    precipitation = get_precipitation_analysis(
+        start,
+        end,
+        city,
+    )
+
     ingestion_status = get_ingestion_status()
+
     data_quality = get_data_quality_summary()
 
     return (
@@ -244,7 +319,47 @@ def load_dashboard_data(start, end, city):
     )
 
 
+@st.cache_data(ttl=60)
+def load_aggregated_weather(start, end, city, interval):
+
+    return get_weather_aggregated(
+        start_date=start,
+        end_date=end,
+        city=city,
+        interval=interval,
+    )
+
+
+@st.cache_data(ttl=60)
+def load_weather_page(start, end, city, page, page_size):
+
+    return get_weather_measurements_paginated(
+        start_date=start,
+        end_date=end,
+        city=city,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@st.cache_data(ttl=60)
+def load_weather_count(start, end, city):
+
+    result = get_weather_measurements_count(
+        start_date=start,
+        end_date=end,
+        city=city,
+    )
+
+    return int(result.iloc[0]["total_records"])
+
+
+# --------------------------------------------------
+# LOAD DASHBOARD DATA
+# --------------------------------------------------
+
 try:
+
     (
         summary,
         timeseries,
@@ -260,6 +375,7 @@ try:
     )
 
 except Exception as error:
+
     st.error("Unable to load dashboard data.")
     st.exception(error)
     st.stop()
@@ -349,11 +465,6 @@ st.divider()
 
 
 # --------------------------------------------------
-# WEATHER DATA TABLE
-# --------------------------------------------------
-
-
-# --------------------------------------------------
 # PAGINATED WEATHER MEASUREMENTS
 # --------------------------------------------------
 
@@ -366,6 +477,7 @@ page_size = st.selectbox(
 )
 
 try:
+
     total_records = load_weather_count(
         start_date,
         query_end_date,
@@ -377,15 +489,13 @@ try:
         (total_records + page_size - 1) // page_size,
     )
 
-    if "weather_page" not in st.session_state:
-        st.session_state.weather_page = 1
-
     if st.session_state.weather_page > total_pages:
         st.session_state.weather_page = total_pages
 
     col1, col2, col3 = st.columns([1, 2, 1])
 
     with col1:
+
         if st.button(
             "Previous",
             disabled=st.session_state.weather_page <= 1,
@@ -394,12 +504,14 @@ try:
             st.rerun()
 
     with col2:
+
         st.write(
             f"Page {st.session_state.weather_page} "
             f"of {total_pages}"
         )
 
     with col3:
+
         if st.button(
             "Next",
             disabled=st.session_state.weather_page >= total_pages,
@@ -423,22 +535,17 @@ try:
     )
 
 except Exception as error:
+
     st.error("Unable to load paginated weather measurements.")
     st.exception(error)
 
 
-st.caption(
-    "South African Weather Data Pipeline | "
-    "Powered by Python, PostgreSQL, Pandas, Streamlit and Plotly"
-)
-
+st.divider()
 
 
 # --------------------------------------------------
 # DATA EXPORT
 # --------------------------------------------------
-
-st.divider()
 
 st.header("Export Data")
 
@@ -450,6 +557,7 @@ st.write(
 col1, col2 = st.columns(2)
 
 with col1:
+
     st.download_button(
         label="Download Weather Measurements",
         data=export_weather_csv(timeseries),
@@ -459,6 +567,7 @@ with col1:
     )
 
 with col2:
+
     st.download_button(
         label="Download City Summary",
         data=export_city_summary_csv(summary),
@@ -467,38 +576,58 @@ with col2:
         disabled=summary.empty,
     )
 
+
+st.divider()
+
+
+# --------------------------------------------------
+# AGGREGATED WEATHER TRENDS
+# --------------------------------------------------
+
+st.header("Aggregated Weather Trends")
+
 try:
+
     aggregated_weather = load_aggregated_weather(
         start_date,
         query_end_date,
         city_filter,
         aggregation_interval,
     )
+
+    if aggregated_weather.empty:
+
+        st.info(
+            "No aggregated weather data is available "
+            "for the selected filters."
+        )
+
+    else:
+
+        render_aggregated_temperature_chart(
+            aggregated_weather,
+            selected_granularity,
+        )
+
+        render_aggregated_humidity_chart(
+            aggregated_weather,
+            selected_granularity,
+        )
+
 except Exception as error:
+
     st.error("Unable to load aggregated weather data.")
     st.exception(error)
-    st.stop()
 
 
-try:
-    aggregated_weather = load_aggregated_weather(
-        start_date,
-        end_date,
-        selected_city,
-        aggregation_interval
-    )
-except Exception as error:
-    st.error(f"Could not load aggregated weather data: {error}")
-    aggregated_weather = pd.DataFrame()
+# --------------------------------------------------
+# FOOTER
+# --------------------------------------------------
 
-st.subheader("Aggregated Weather Trends")
+st.divider()
 
-render_aggregated_temperature_chart(
-    aggregated_weather,
-    selected_granularity
-)
-
-render_aggregated_humidity_chart(
-    aggregated_weather,
-    selected_granularity
+st.caption(
+    "South African Weather Data Pipeline | "
+    "Powered by Python, PostgreSQL, Pandas, "
+    "Streamlit and Plotly"
 )
