@@ -3,7 +3,7 @@ from unittest.mock import MagicMock
 
 import pytest
 from requests import patch
-from requests import patch
+
 
 from src.auth import service
 
