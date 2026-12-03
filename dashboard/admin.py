@@ -1,0 +1,293 @@
+
+import pandas as pd
+import streamlit as st
+
+from src.auth.admin_service import (
+    list_users,
+    create_managed_user,
+    change_user_role,
+    change_user_status,
+)
+
+from src.auth.permissions import (
+    Role,
+    Permission,
+    has_permission,
+    is_super_admin,
+)
+
+
+def get_assignable_roles(user):
+    """Return roles the current administrator is allowed to assign."""
+
+    roles = [
+        Role.VIEWER.value,
+        Role.ANALYST.value,
+    ]
+
+    if is_super_admin(user):
+        roles.extend([
+            Role.ADMIN.value,
+            Role.SUPER_ADMIN.value,
+        ])
+
+    return roles
+
+
+def render_admin_dashboard(user):
+    """Render the administrator dashboard."""
+
+    if not has_permission(user, Permission.VIEW_USERS):
+        st.error("You do not have permission to access this page.")
+        return
+
+    st.title("User Administration")
+    st.caption("Manage registered users and account permissions.")
+
+    # --------------------------------------------------
+    # LOAD USERS
+    # --------------------------------------------------
+
+    try:
+        users = list_users(user)
+    except Exception:
+        st.error("Unable to retrieve user accounts.")
+        return
+
+    users_df = pd.DataFrame(users)
+
+    # --------------------------------------------------
+    # USER METRICS
+    # --------------------------------------------------
+
+    total_users = len(users_df)
+
+    active_users = (
+        int(users_df["is_active"].sum())
+        if not users_df.empty else 0
+    )
+
+    inactive_users = total_users - active_users
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric("Total Users", total_users)
+    col2.metric("Active Users", active_users)
+    col3.metric("Inactive Users", inactive_users)
+
+    st.divider()
+
+    # --------------------------------------------------
+    # CREATE USER
+    # --------------------------------------------------
+
+    st.subheader("Create User Account")
+
+    if has_permission(user, Permission.CREATE_USERS):
+
+        allowed_roles = get_assignable_roles(user)
+
+        with st.form("create_user_form"):
+
+            email = st.text_input(
+                "Email address",
+                placeholder="user@example.com",
+            )
+
+            password = st.text_input(
+                "Password",
+                type="password",
+            )
+
+            confirm_password = st.text_input(
+                "Confirm password",
+                type="password",
+            )
+
+            role = st.selectbox(
+                "Account role",
+                options=allowed_roles,
+                index=0,
+            )
+
+            submitted = st.form_submit_button(
+                "Create User",
+                use_container_width=True,
+            )
+
+        if submitted:
+            try:
+                created_user = create_managed_user(
+                    actor=user,
+                    email=email,
+                    password=password,
+                    confirm_password=confirm_password,
+                    role=role,
+                )
+
+                if created_user:
+                    st.success(
+                        f"Account created successfully for {email.strip().lower()}."
+                    )
+                    st.rerun()
+
+                st.error("Unable to create user account.")
+
+            except (ValueError, PermissionError) as error:
+                st.error(str(error))
+
+            except Exception:
+                st.error("An unexpected error occurred while creating the account.")
+
+    else:
+        st.info("You do not have permission to create user accounts.")
+
+    st.divider()
+
+    # --------------------------------------------------
+    # REGISTERED USERS
+    # --------------------------------------------------
+
+    st.subheader("Registered Users")
+
+    if users_df.empty:
+        st.info("No registered users found.")
+        return
+
+    search = st.text_input(
+        "Search by email",
+        placeholder="Enter an email address",
+    )
+
+    filtered_users = users_df.copy()
+
+    if search:
+        filtered_users = filtered_users[
+            filtered_users["email"].str.contains(
+                search,
+                case=False,
+                na=False,
+            )
+        ]
+
+    display_columns = [
+        "user_id",
+        "email",
+        "role",
+        "is_active",
+        "created_at",
+    ]
+
+    st.dataframe(
+        filtered_users[display_columns],
+        use_container_width=True,
+        hide_index=True,
+    )
+
+    st.divider()
+
+    # --------------------------------------------------
+    # MANAGE USER ACCOUNT
+    # --------------------------------------------------
+
+    st.subheader("Manage User Account")
+
+    if not has_permission(user, Permission.EDIT_USERS):
+        st.info("You have read-only access to user management.")
+        return
+
+    available_users = [
+        item for item in users
+        if item["user_id"] != user["user_id"]
+    ]
+
+    if not available_users:
+        st.info("There are no other accounts to manage.")
+        return
+
+    selected_user = st.selectbox(
+        "Select a user",
+        available_users,
+        format_func=lambda item: (
+            f'{item["email"]} ({item["role"]})'
+        ),
+    )
+
+    target_user_id = selected_user["user_id"]
+    target_role = selected_user["role"]
+
+    # --------------------------------------------------
+    # CHANGE ROLE
+    # --------------------------------------------------
+
+    allowed_roles = get_assignable_roles(user)
+
+    st.markdown("**Change Account Role**")
+
+    if target_role not in allowed_roles:
+        st.warning(
+            "You do not have permission to modify this user's role."
+        )
+    else:
+        current_role_index = allowed_roles.index(target_role)
+
+        new_role = st.selectbox(
+            "Account role",
+            allowed_roles,
+            index=current_role_index,
+            key="managed_user_role",
+        )
+
+        if st.button("Update Role"):
+            try:
+                change_user_role(
+                    actor=user,
+                    target_user_id=target_user_id,
+                    new_role=new_role,
+                )
+
+                st.success("User role updated.")
+                st.rerun()
+
+            except (ValueError, PermissionError) as error:
+                st.error(str(error))
+
+            except Exception:
+                st.error("Unable to update user role.")
+
+    st.divider()
+
+    # --------------------------------------------------
+    # ACCOUNT STATUS
+    # --------------------------------------------------
+
+    st.markdown("**Account Status**")
+
+    current_status = selected_user["is_active"]
+
+    st.write(
+        f"Current status: {'Active' if current_status else 'Inactive'}"
+    )
+
+    if selected_user["role"] == Role.SUPER_ADMIN.value:
+        st.info("Super admin accounts cannot be modified through this operation.")
+
+    elif st.button(
+        "Deactivate Account" if current_status
+        else "Activate Account"
+    ):
+        try:
+            change_user_status(
+                actor=user,
+                target_user_id=target_user_id,
+                is_active=not current_status,
+            )
+
+            st.success("Account status updated.")
+            st.rerun()
+
+        except (ValueError, PermissionError) as error:
+            st.error(str(error))
+
+        except Exception:
+            st.error("Unable to update account status.")
