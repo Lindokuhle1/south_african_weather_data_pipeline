@@ -1,6 +1,12 @@
 
 from datetime import date, timedelta
 from pathlib import Path
+
+from dashboard.exports import (
+    export_weather_csv,
+    export_city_summary_csv,
+)
+
 import sys
 
 import streamlit as st
@@ -250,3 +256,38 @@ st.caption(
     "South African Weather Data Pipeline | "
     "Powered by Python, PostgreSQL, Pandas, Streamlit and Plotly"
 )
+
+
+
+# --------------------------------------------------
+# DATA EXPORT
+# --------------------------------------------------
+
+st.divider()
+
+st.header("Export Data")
+
+st.write(
+    "Download weather measurements and city summaries "
+    "using the currently selected filters."
+)
+
+col1, col2 = st.columns(2)
+
+with col1:
+    st.download_button(
+        label="Download Weather Measurements",
+        data=export_weather_csv(timeseries),
+        file_name="weather_measurements.csv",
+        mime="text/csv",
+        disabled=timeseries.empty,
+    )
+
+with col2:
+    st.download_button(
+        label="Download City Summary",
+        data=export_city_summary_csv(summary),
+        file_name="weather_city_summary.csv",
+        mime="text/csv",
+        disabled=summary.empty,
+    )
