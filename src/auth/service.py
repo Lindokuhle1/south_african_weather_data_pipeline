@@ -1,14 +1,13 @@
-from src.auth.repository import get_user_by_email
-from src.auth.security import verify_password
+
+from sqlalchemy.exc import IntegrityError
+
+from src.auth.repository import create_user, get_user_by_email
+from src.auth.security import hash_password, verify_password
 
 
 def authenticate_user(email: str, password: str):
     """
     Authenticate a user using email and password.
-
-    Returns:
-        dict: Authenticated user information.
-        None: If authentication fails.
     """
 
     if not email or not password:
@@ -22,12 +21,7 @@ def authenticate_user(email: str, password: str):
     if not user["is_active"]:
         return None
 
-    password_is_valid = verify_password(
-        password,
-        user["password_hash"]
-    )
-
-    if not password_is_valid:
+    if not verify_password(password, user["password_hash"]):
         return None
 
     return {
@@ -36,3 +30,40 @@ def authenticate_user(email: str, password: str):
         "role": user["role"],
         "is_active": user["is_active"]
     }
+
+
+def register_user(email: str, password: str, confirm_password: str):
+    """
+    Register a new dashboard user.
+    """
+
+    email = email.strip().lower()
+
+    if not email or not password or not confirm_password:
+        raise ValueError("All fields are required.")
+
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise ValueError("Enter a valid email address.")
+
+    if password != confirm_password:
+        raise ValueError("Passwords do not match.")
+
+    if len(password.encode("utf-8")) < 12:
+        raise ValueError("Password must contain at least 12 characters.")
+
+    if len(password.encode("utf-8")) > 72:
+        raise ValueError("Password cannot exceed 72 UTF-8 bytes.")
+
+    if get_user_by_email(email):
+        raise ValueError("An account with this email already exists.")
+
+    password_hash = hash_password(password)
+
+    try:
+        return create_user(
+            email=email,
+            password_hash=password_hash,
+            role="user"
+        )
+    except IntegrityError:
+        raise ValueError("An account with this email already exists.") from None
