@@ -1,5 +1,6 @@
 
 import argparse
+from datetime import date, timedelta
 
 from src.extraction.cities import CITIES
 from src.extraction.historical_weather_client import (
@@ -13,17 +14,56 @@ from src.utils.logger import get_logger
 logger = get_logger("historical_backfill")
 
 
-def run_backfill(start_date, end_date):
+def generate_monthly_ranges(start_date, end_date):
     """
-    Run historical backfill for all configured cities.
+    Split an inclusive date range into monthly batches.
     """
 
     validate_date_range(start_date, end_date)
 
+    start = date.fromisoformat(start_date)
+    end = date.fromisoformat(end_date)
+
+    ranges = []
+    current = start
+
+    while current <= end:
+        if current.month == 12:
+            next_month = date(current.year + 1, 1, 1)
+        else:
+            next_month = date(
+                current.year,
+                current.month + 1,
+                1,
+            )
+
+        batch_end = min(end, next_month - timedelta(days=1))
+
+        ranges.append((
+            current.isoformat(),
+            batch_end.isoformat(),
+        ))
+
+        current = batch_end + timedelta(days=1)
+
+    return ranges
+
+
+def run_backfill(start_date, end_date):
+    """
+    Run historical backfill for all configured cities
+    using monthly API requests.
+    """
+
+    monthly_ranges = generate_monthly_ranges(
+        start_date,
+        end_date,
+    )
+
     engine = get_database_engine()
 
-    successful_cities = 0
-    failed_cities = 0
+    successful_batches = 0
+    failed_batches = 0
     total_records_loaded = 0
 
     logger.info("=" * 60)
@@ -31,48 +71,62 @@ def run_backfill(start_date, end_date):
     logger.info("Start date: %s", start_date)
     logger.info("End date: %s", end_date)
     logger.info("Cities: %s", len(CITIES))
+    logger.info("Monthly batches per city: %s", len(monthly_ranges))
+    logger.info(
+        "Total planned batches: %s",
+        len(CITIES) * len(monthly_ranges),
+    )
     logger.info("=" * 60)
 
     try:
         for city in CITIES:
             logger.info("Processing city: %s", city["name"])
 
-            try:
-                records_loaded = backfill_city(
-                    engine=engine,
-                    city=city,
-                    start_date=start_date,
-                    end_date=end_date,
-                )
-
-                successful_cities += 1
-                total_records_loaded += records_loaded
-
+            for batch_start, batch_end in monthly_ranges:
                 logger.info(
-                    "%s completed: %s records loaded",
+                    "Processing %s: %s to %s",
                     city["name"],
-                    records_loaded,
+                    batch_start,
+                    batch_end,
                 )
 
-            except Exception:
-                failed_cities += 1
+                try:
+                    records_loaded = backfill_city(
+                        engine=engine,
+                        city=city,
+                        start_date=batch_start,
+                        end_date=batch_end,
+                    )
 
-                logger.exception(
-                    "Backfill failed for city: %s",
-                    city["name"],
-                )
+                    successful_batches += 1
+                    total_records_loaded += records_loaded
+
+                    logger.info(
+                        "Batch completed: %s records loaded",
+                        records_loaded,
+                    )
+
+                except Exception:
+                    failed_batches += 1
+
+                    logger.exception(
+                        "Batch failed for %s: %s to %s",
+                        city["name"],
+                        batch_start,
+                        batch_end,
+                    )
 
     finally:
         engine.dispose()
 
     logger.info("=" * 60)
     logger.info("BACKFILL SUMMARY")
-    logger.info("Successful cities: %s", successful_cities)
-    logger.info("Failed cities: %s", failed_cities)
+    logger.info("Successful batches: %s", successful_batches)
+    logger.info("Failed batches: %s", failed_batches)
     logger.info("Total records loaded: %s", total_records_loaded)
     logger.info("=" * 60)
 
-    return 1 if failed_cities > 0 else 0
+    return 1 if failed_batches > 0 else 0
 
 
 def main():
