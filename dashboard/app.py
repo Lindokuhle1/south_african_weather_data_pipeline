@@ -30,7 +30,7 @@ from src.auth.permissions import (
 
 from dashboard.auth_ui import (
     render_login_page,
-    render_signup_page,
+    render_activation_page,
     render_logout_button,
 )
 
@@ -104,7 +104,7 @@ if "weather_page" not in st.session_state:
 
 if not st.session_state["authenticated"]:
 
-    # Hide dashboard sidebar before login
+    # Hide dashboard sidebar before login.
     st.markdown(
         """
         <style>
@@ -116,20 +116,20 @@ if not st.session_state["authenticated"]:
         unsafe_allow_html=True,
     )
 
-    if st.session_state["auth_page"] == "signup":
+    auth_page = st.session_state.get("auth_page", "login")
 
-        render_signup_page()
+    if auth_page == "activate":
 
-        if st.button("Back to Login", use_container_width=True):
-            st.session_state["auth_page"] = "login"
-            st.rerun()
+        activation_token = st.query_params.get("token")
+
+        render_activation_page(activation_token)
 
     else:
+
         render_login_page()
 
-    # Stop execution before dashboard queries
+    # Stop execution before dashboard queries.
     st.stop()
-
 
 # --------------------------------------------------
 # AUTHENTICATED USER
