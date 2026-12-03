@@ -324,3 +324,75 @@ def get_weather_measurements_count(
         "end_date": end_date,
         "city": city,
     })
+
+
+def get_weather_aggregated(
+    start_date=None,
+    end_date=None,
+    city=None,
+    interval="day",
+):
+    """
+    Retrieve aggregated weather measurements.
+
+    Supported intervals:
+        hour
+        day
+        week
+        month
+    """
+
+    allowed_intervals = {
+        "hour": "hour",
+        "day": "day",
+        "week": "week",
+        "month": "month",
+    }
+
+    if interval not in allowed_intervals:
+        raise ValueError(
+            "Interval must be hour, day, week or month."
+        )
+
+    date_interval = allowed_intervals[interval]
+
+    query = f"""
+        SELECT
+            c.city_name,
+            DATE_TRUNC('{date_interval}', w.measured_at)
+                AS measured_period,
+            ROUND(AVG(w.temperature_c)::numeric, 2)
+                AS avg_temperature,
+            ROUND(AVG(w.relative_humidity)::numeric, 2)
+                AS avg_humidity,
+            ROUND(AVG(w.wind_speed_kmh)::numeric, 2)
+                AS avg_wind_speed,
+            ROUND(SUM(w.precipitation_mm)::numeric, 2)
+                AS total_precipitation,
+            COUNT(*) AS total_measurements
+        FROM weather_measurements w
+        JOIN cities c
+            ON c.city_id = w.city_id
+        WHERE (
+            CAST(:start_date AS TIMESTAMPTZ) IS NULL
+            OR w.measured_at >= CAST(:start_date AS TIMESTAMPTZ)
+        )
+          AND (
+            CAST(:end_date AS TIMESTAMPTZ) IS NULL
+            OR w.measured_at < CAST(:end_date AS TIMESTAMPTZ)
+        )
+          AND (
+            CAST(:city AS VARCHAR) IS NULL
+            OR c.city_name = CAST(:city AS VARCHAR)
+        )
+        GROUP BY
+            c.city_name,
+            DATE_TRUNC('{date_interval}', w.measured_at)
+        ORDER BY measured_period;
+    """
+
+    return execute_query(query, {
+        "start_date": start_date,
+        "end_date": end_date,
+        "city": city,
+    })
