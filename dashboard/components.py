@@ -230,3 +230,61 @@ def render_weather_table(data):
         use_container_width=True,
         hide_index=True,
     )
+
+
+def render_aggregated_temperature_chart(data, granularity):
+    """Display temperature trends at the selected granularity."""
+
+    if data.empty:
+        st.info("No aggregated weather data available.")
+        return
+
+    fig = px.line(
+        data,
+        x="measured_period",
+        y="avg_temperature",
+        color="city_name",
+        markers=True,
+        title=f"Average Temperature ({granularity})",
+        labels={
+            "measured_period": "Period",
+            "avg_temperature": "Temperature (°C)",
+            "city_name": "City",
+        },
+    )
+
+    fig.update_layout(hovermode="x unified")
+
+    st.plotly_chart(
+        fig,
+        use_container_width=True,
+    )
+
+
+def render_aggregated_humidity_chart(data, granularity):
+    """Display humidity trends at the selected granularity."""
+
+    if data.empty:
+        st.info("No aggregated weather data available.")
+        return
+
+    fig = px.line(
+        data,
+        x="measured_period",
+        y="avg_humidity",
+        color="city_name",
+        markers=True,
+        title=f"Average Humidity ({granularity})",
+        labels={
+            "measured_period": "Period",
+            "avg_humidity": "Humidity (%)",
+            "city_name": "City",
+        },
+    )
+
+    fig.update_layout(hovermode="x unified")
+
+    st.plotly_chart(
+        fig,
+        use_container_width=True,
+    )

@@ -29,6 +29,34 @@ import streamlit as st
 
 
 @st.cache_data(ttl=60)
+def load_aggregated_weather(start, end, city, interval):
+    return get_weather_aggregated(
+        start_date=start,
+        end_date=end,
+        city=city,
+        interval=interval,
+    )
+
+
+st.sidebar.subheader("Chart Configuration")
+
+aggregation_options = {
+    "Hourly": "hour",
+    "Daily": "day",
+    "Weekly": "week",
+    "Monthly": "month",
+}
+
+selected_granularity = st.sidebar.selectbox(
+    "Aggregation Interval",
+    options=list(aggregation_options.keys()),
+    index=1,
+)
+
+aggregation_interval = aggregation_options[selected_granularity]
+
+
+@st.cache_data(ttl=60)
 def load_weather_page(start, end, city, page, page_size):
     return get_weather_measurements_paginated(
         start_date=start,
@@ -402,3 +430,17 @@ with col2:
         mime="text/csv",
         disabled=summary.empty,
     )
+
+try:
+    aggregated_weather = load_aggregated_weather(
+        start_date,
+        query_end_date,
+        city_filter,
+        aggregation_interval,
+    )
+except Exception as error:
+    st.error("Unable to load aggregated weather data.")
+    st.exception(error)
+    st.stop()
+
+
