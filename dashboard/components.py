@@ -1,52 +1,63 @@
 
-import streamlit as st
+import pandas as pd
 import plotly.express as px
+import streamlit as st
 
 
 def render_kpis(summary):
-    """Render weather KPI metrics."""
-
-    if summary.empty:
-        st.warning("No weather data available for the selected filters.")
-        return
+    """Display high-level weather metrics."""
 
     total_records = int(summary["total_records"].sum())
 
-    average_temperature = summary["avg_temperature"].mean()
-    average_humidity = summary["avg_humidity"].mean()
-    total_precipitation = summary["total_precipitation"].sum()
+    # Weight averages by the number of measurements per city.
+    valid_temperature = summary.dropna(subset=["avg_temperature"])
+    valid_humidity = summary.dropna(subset=["avg_humidity"])
+
+    temperature = (
+        (valid_temperature["avg_temperature"] *
+         valid_temperature["total_records"]).sum()
+        / valid_temperature["total_records"].sum()
+        if not valid_temperature.empty
+        and valid_temperature["total_records"].sum() > 0
+        else None
+    )
+
+    humidity = (
+        (valid_humidity["avg_humidity"] *
+         valid_humidity["total_records"]).sum()
+        / valid_humidity["total_records"].sum()
+        if not valid_humidity.empty
+        and valid_humidity["total_records"].sum() > 0
+        else None
+    )
+
+    precipitation = summary["total_precipitation"].sum()
 
     col1, col2, col3, col4 = st.columns(4)
 
-    col1.metric(
-        "Weather Records",
-        f"{total_records:,}"
-    )
-
+    col1.metric("Total Records", f"{total_records:,}")
     col2.metric(
         "Average Temperature",
-        f"{average_temperature:.1f} °C"
-        if average_temperature is not None else "N/A"
+        f"{temperature:.2f} °C" if temperature is not None else "N/A"
     )
-
     col3.metric(
         "Average Humidity",
-        f"{average_humidity:.1f}%"
-        if average_humidity is not None else "N/A"
+        f"{humidity:.2f}%" if humidity is not None else "N/A"
     )
-
     col4.metric(
         "Total Precipitation",
-        f"{total_precipitation:.1f} mm"
+        f"{precipitation:.2f} mm"
     )
 
 
 def render_temperature_chart(data):
+    """Display temperature trends."""
+
     if data.empty:
         st.info("No temperature data available.")
         return
 
-    figure = px.line(
+    fig = px.line(
         data,
         x="measured_at",
         y="temperature_c",
@@ -59,20 +70,18 @@ def render_temperature_chart(data):
         },
     )
 
-    figure.update_layout(
-        hovermode="x unified",
-        legend_title="City",
-    )
-
-    st.plotly_chart(figure, use_container_width=True)
+    fig.update_layout(hovermode="x unified")
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def render_humidity_chart(data):
+    """Display humidity trends."""
+
     if data.empty:
         st.info("No humidity data available.")
         return
 
-    figure = px.line(
+    fig = px.line(
         data,
         x="measured_at",
         y="relative_humidity",
@@ -85,59 +94,139 @@ def render_humidity_chart(data):
         },
     )
 
-    figure.update_layout(hovermode="x unified")
+    fig.update_layout(hovermode="x unified")
+    st.plotly_chart(fig, use_container_width=True)
 
-    st.plotly_chart(figure, use_container_width=True)
 
+def render_city_comparison(data):
+    """Compare average temperature between cities."""
 
-def render_city_comparison(summary):
-    if summary.empty:
+    if data.empty:
         st.info("No city comparison data available.")
         return
 
-    figure = px.bar(
-        summary,
+    fig = px.bar(
+        data,
         x="city_name",
         y="avg_temperature",
-        color="city_name",
         title="Average Temperature by City",
         labels={
             "city_name": "City",
-            "avg_temperature": "Average Temperature (°C)",
+            "avg_temperature": "Temperature (°C)",
         },
+        text_auto=True,
     )
 
-    st.plotly_chart(figure, use_container_width=True)
+    st.plotly_chart(fig, use_container_width=True)
 
 
 def render_precipitation_chart(data):
+    """Display daily precipitation totals."""
+
     if data.empty:
         st.info("No precipitation data available.")
         return
 
-    daily_data = (
-        data.assign(
-            measured_at=data["measured_at"].dt.date
-        )
-        .groupby(
-            ["measured_at", "city_name"],
-            as_index=False
-        )["precipitation_mm"]
-        .sum()
-    )
-
-    figure = px.bar(
-        daily_data,
-        x="measured_at",
-        y="precipitation_mm",
+    fig = px.bar(
+        data,
+        x="measured_date",
+        y="daily_precipitation",
         color="city_name",
         title="Daily Precipitation",
         labels={
-            "measured_at": "Date",
-            "precipitation_mm": "Precipitation (mm)",
+            "measured_date": "Date",
+            "daily_precipitation": "Precipitation (mm)",
             "city_name": "City",
         },
         barmode="group",
     )
 
-    st.plotly_chart(figure, use_container_width=True)
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def render_daily_weather_chart(data):
+    """Display daily average weather trends."""
+
+    if data.empty:
+        st.info("No daily weather data available.")
+        return
+
+    fig = px.line(
+        data,
+        x="measured_date",
+        y="avg_temperature",
+        color="city_name",
+        title="Daily Average Temperature",
+        labels={
+            "measured_date": "Date",
+            "avg_temperature": "Temperature (°C)",
+            "city_name": "City",
+        },
+    )
+
+    st.plotly_chart(fig, use_container_width=True)
+
+
+def render_data_quality(data):
+    """Display data quality metrics."""
+
+    if data.empty:
+        st.info("No data quality information available.")
+        return
+
+    quality = data.iloc[0]
+
+    col1, col2, col3 = st.columns(3)
+
+    col1.metric(
+        "Total Measurements",
+        f"{int(quality['total_records']):,}"
+    )
+
+    missing_total = sum([
+        int(quality["missing_temperature"]),
+        int(quality["missing_humidity"]),
+        int(quality["missing_wind_speed"]),
+        int(quality["missing_precipitation"]),
+    ])
+
+    invalid_total = sum([
+        int(quality["invalid_temperature"]),
+        int(quality["invalid_humidity"]),
+        int(quality["invalid_wind_speed"]),
+    ])
+
+    col2.metric("Missing Values", f"{missing_total:,}")
+    col3.metric("Invalid Values", f"{invalid_total:,}")
+
+
+def render_ingestion_status(data):
+    """Display pipeline ingestion status."""
+
+    st.subheader("Pipeline Ingestion Status")
+
+    if data.empty:
+        st.info("No ingestion records available.")
+        return
+
+    st.dataframe(
+        data,
+        use_container_width=True,
+        hide_index=True,
+    )
+
+
+def render_weather_table(data):
+    """Display raw weather measurements."""
+
+    st.subheader("Weather Measurements")
+
+    if data.empty:
+        st.info("No weather measurements available.")
+        return
+
+    st.dataframe(
+        data,
+        use_container_width=True,
+        hide_index=True,
+    )

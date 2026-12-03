@@ -1,12 +1,15 @@
 
-import streamlit as st
 from datetime import date, timedelta
+from pathlib import Path
+import sys
 
-from dashboard.queries import (
-    get_weather_summary,
-    get_weather_timeseries,
-    get_ingestion_status,
-)
+import streamlit as st
+
+# Ensure the project root is available for imports.
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from dashboard.components import (
     render_kpis,
@@ -14,125 +17,236 @@ from dashboard.components import (
     render_humidity_chart,
     render_city_comparison,
     render_precipitation_chart,
+    render_daily_weather_chart,
+    render_data_quality,
+    render_ingestion_status,
+    render_weather_table,
 )
 
+from dashboard.queries import (
+    get_weather_summary,
+    get_weather_timeseries,
+    get_daily_weather_trends,
+    get_city_comparison,
+    get_precipitation_analysis,
+    get_ingestion_status,
+    get_data_quality_summary,
+)
+
+
+# --------------------------------------------------
+# PAGE CONFIGURATION
+# --------------------------------------------------
 
 st.set_page_config(
     page_title="South African Weather Analytics",
     page_icon="🌦️",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
 
+
+# --------------------------------------------------
+# DASHBOARD HEADER
+# --------------------------------------------------
+
 st.title("South African Weather Analytics")
-st.caption("Historical weather monitoring and analytics platform")
+
+st.caption(
+    "Weather monitoring, historical analysis and "
+    "data pipeline performance."
+)
+
+st.divider()
 
 
-# Sidebar filters
+# --------------------------------------------------
+# SIDEBAR FILTERS
+# --------------------------------------------------
+
 st.sidebar.header("Dashboard Filters")
 
-cities = [
+today = date.today()
+
+start_date = st.sidebar.date_input(
+    "Start Date",
+    value=today - timedelta(days=7),
+)
+
+end_date = st.sidebar.date_input(
+    "End Date",
+    value=today,
+)
+
+if start_date > end_date:
+    st.sidebar.error("Start date cannot be after end date.")
+    st.stop()
+
+# Add one day because the SQL end-date filter is exclusive.
+query_end_date = end_date + timedelta(days=1)
+
+city_options = [
     "All Cities",
-    "Cape Town",
-    "Johannesburg",
-    "Durban",
-    "Pretoria",
     "Bloemfontein",
+    "Cape Town",
+    "Durban",
+    "Johannesburg",
+    "Pretoria",
 ]
 
 selected_city = st.sidebar.selectbox(
     "Select City",
-    cities,
+    city_options,
 )
-
-selected_dates = st.sidebar.date_input(
-    "Date Range",
-    value=(
-        date.today() - timedelta(days=7),
-        date.today(),
-    ),
-)
-
-if len(selected_dates) == 2:
-    start_date, end_date = selected_dates
-else:
-    start_date = None
-    end_date = None
 
 city_filter = (
-    None if selected_city == "All Cities"
-    else selected_city
+    None if selected_city == "All Cities" else selected_city
 )
 
-end_date_exclusive = (
-    end_date + timedelta(days=1)
-    if end_date else None
+st.sidebar.divider()
+
+st.sidebar.caption(
+    "Dates are interpreted in the database timestamp timezone."
 )
 
 
-# Retrieve data
-try:
-    summary = get_weather_summary(
-        start_date=start_date,
-        end_date=end_date_exclusive,
-        city=city_filter,
-    )
+# --------------------------------------------------
+# DATABASE QUERIES
+# --------------------------------------------------
 
-    weather_data = get_weather_timeseries(
-        start_date=start_date,
-        end_date=end_date_exclusive,
-        city=city_filter,
-    )
-
+@st.cache_data(ttl=60)
+def load_dashboard_data(start, end, city):
+    summary = get_weather_summary(start, end, city)
+    timeseries = get_weather_timeseries(start, end, city)
+    daily_trends = get_daily_weather_trends(start, end, city)
+    city_comparison = get_city_comparison(start, end)
+    precipitation = get_precipitation_analysis(start, end, city)
     ingestion_status = get_ingestion_status()
+    data_quality = get_data_quality_summary()
+
+    return (
+        summary,
+        timeseries,
+        daily_trends,
+        city_comparison,
+        precipitation,
+        ingestion_status,
+        data_quality,
+    )
+
+
+try:
+    (
+        summary,
+        timeseries,
+        daily_trends,
+        city_comparison,
+        precipitation,
+        ingestion_status,
+        data_quality,
+    ) = load_dashboard_data(
+        start_date,
+        query_end_date,
+        city_filter,
+    )
 
 except Exception as error:
-    st.error(f"Unable to load dashboard data: {error}")
+    st.error("Unable to load dashboard data.")
+    st.exception(error)
     st.stop()
 
 
-# KPI section
-st.subheader("Weather Overview")
-render_kpis(summary)
+# --------------------------------------------------
+# WEATHER OVERVIEW
+# --------------------------------------------------
 
-st.divider()
+st.header("Weather Overview")
 
-
-# Temperature and humidity
-left, right = st.columns(2)
-
-with left:
-    render_temperature_chart(weather_data)
-
-with right:
-    render_humidity_chart(weather_data)
-
-
-st.divider()
-
-
-# City comparison
-st.subheader("City Comparison")
-render_city_comparison(summary)
-
-
-# Precipitation
-st.subheader("Precipitation Analysis")
-render_precipitation_chart(weather_data)
-
-
-st.divider()
-
-
-# Ingestion monitoring
-st.subheader("Pipeline Monitoring")
-
-if ingestion_status.empty:
-    st.info("No ingestion history available.")
+if summary.empty:
+    st.warning("No weather summary data is available.")
 else:
-    st.dataframe(
-        ingestion_status,
-        use_container_width=True,
-        hide_index=True,
-    )
+    render_kpis(summary)
 
-st.caption("Data source: Open-Meteo")
+st.divider()
+
+
+# --------------------------------------------------
+# WEATHER TRENDS
+# --------------------------------------------------
+
+st.header("Weather Trends")
+
+col1, col2 = st.columns(2)
+
+with col1:
+    st.subheader("Temperature")
+    render_temperature_chart(timeseries)
+
+with col2:
+    st.subheader("Humidity")
+    render_humidity_chart(timeseries)
+
+st.divider()
+
+
+# --------------------------------------------------
+# CITY COMPARISON
+# --------------------------------------------------
+
+st.header("City Comparison")
+
+render_city_comparison(city_comparison)
+
+st.divider()
+
+
+# --------------------------------------------------
+# DAILY ANALYTICS
+# --------------------------------------------------
+
+st.header("Daily Weather Analytics")
+
+col1, col2 = st.columns(2)
+
+with col1:
+    render_daily_weather_chart(daily_trends)
+
+with col2:
+    render_precipitation_chart(precipitation)
+
+st.divider()
+
+
+# --------------------------------------------------
+# DATA QUALITY
+# --------------------------------------------------
+
+st.header("Data Quality")
+
+render_data_quality(data_quality)
+
+st.divider()
+
+
+# --------------------------------------------------
+# PIPELINE MONITORING
+# --------------------------------------------------
+
+st.header("Pipeline Monitoring")
+
+render_ingestion_status(ingestion_status)
+
+st.divider()
+
+
+# --------------------------------------------------
+# WEATHER DATA TABLE
+# --------------------------------------------------
+
+with st.expander("View Weather Measurements"):
+    render_weather_table(timeseries)
+
+st.caption(
+    "South African Weather Data Pipeline | "
+    "Powered by Python, PostgreSQL, Pandas, Streamlit and Plotly"
+)

@@ -5,6 +5,21 @@ from sqlalchemy import text
 from src.loading.database import get_database_engine
 
 
+def execute_query(query, params=None):
+    """Execute a SQL query and return the result as a DataFrame."""
+    engine = get_database_engine()
+
+    try:
+        with engine.connect() as connection:
+            return pd.read_sql(
+                text(query),
+                connection,
+                params=params or {},
+            )
+    finally:
+        engine.dispose()
+
+
 def get_weather_summary(start_date=None, end_date=None, city=None):
     query = """
         SELECT
@@ -34,23 +49,11 @@ def get_weather_summary(start_date=None, end_date=None, city=None):
         ORDER BY c.city_name;
     """
 
-    params = {
+    return execute_query(query, {
         "start_date": start_date,
         "end_date": end_date,
         "city": city,
-    }
-
-    engine = get_database_engine()
-
-    try:
-        with engine.connect() as connection:
-            return pd.read_sql(
-                text(query),
-                connection,
-                params=params,
-            )
-    finally:
-        engine.dispose()
+    })
 
 
 def get_weather_timeseries(start_date=None, end_date=None, city=None):
@@ -63,8 +66,7 @@ def get_weather_timeseries(start_date=None, end_date=None, city=None):
             w.wind_speed_kmh,
             w.precipitation_mm
         FROM weather_measurements w
-        JOIN cities c
-            ON c.city_id = w.city_id
+        JOIN cities c ON c.city_id = w.city_id
         WHERE (
             CAST(:start_date AS TIMESTAMPTZ) IS NULL
             OR w.measured_at >= CAST(:start_date AS TIMESTAMPTZ)
@@ -80,26 +82,113 @@ def get_weather_timeseries(start_date=None, end_date=None, city=None):
         ORDER BY w.measured_at;
     """
 
-    params = {
+    return execute_query(query, {
         "start_date": start_date,
         "end_date": end_date,
         "city": city,
-    }
+    })
 
-    engine = get_database_engine()
 
-    try:
-        with engine.connect() as connection:
-            return pd.read_sql(
-                text(query),
-                connection,
-                params=params,
+def get_daily_weather_trends(start_date=None, end_date=None, city=None):
+    """Return daily average weather measurements."""
+    query = """
+        SELECT
+            c.city_name,
+            DATE_TRUNC('day', w.measured_at) AS measured_date,
+            ROUND(AVG(w.temperature_c)::numeric, 2) AS avg_temperature,
+            ROUND(AVG(w.relative_humidity)::numeric, 2) AS avg_humidity,
+            ROUND(AVG(w.wind_speed_kmh)::numeric, 2) AS avg_wind_speed,
+            ROUND(SUM(w.precipitation_mm)::numeric, 2) AS total_precipitation
+        FROM weather_measurements w
+        JOIN cities c ON c.city_id = w.city_id
+        WHERE (
+            CAST(:start_date AS TIMESTAMPTZ) IS NULL
+            OR w.measured_at >= CAST(:start_date AS TIMESTAMPTZ)
+        )
+          AND (
+            CAST(:end_date AS TIMESTAMPTZ) IS NULL
+            OR w.measured_at < CAST(:end_date AS TIMESTAMPTZ)
+        )
+          AND (
+            CAST(:city AS VARCHAR) IS NULL
+            OR c.city_name = CAST(:city AS VARCHAR)
+        )
+        GROUP BY c.city_name, DATE_TRUNC('day', w.measured_at)
+        ORDER BY measured_date;
+    """
+
+    return execute_query(query, {
+        "start_date": start_date,
+        "end_date": end_date,
+        "city": city,
+    })
+
+
+def get_city_comparison(start_date=None, end_date=None):
+    """Compare average weather conditions across cities."""
+    query = """
+        SELECT
+            c.city_name,
+            COUNT(w.city_id) AS total_records,
+            ROUND(AVG(w.temperature_c)::numeric, 2) AS avg_temperature,
+            ROUND(AVG(w.relative_humidity)::numeric, 2) AS avg_humidity,
+            ROUND(AVG(w.wind_speed_kmh)::numeric, 2) AS avg_wind_speed,
+            ROUND(SUM(w.precipitation_mm)::numeric, 2) AS total_precipitation
+        FROM cities c
+        LEFT JOIN weather_measurements w
+            ON c.city_id = w.city_id
+            AND (
+                CAST(:start_date AS TIMESTAMPTZ) IS NULL
+                OR w.measured_at >= CAST(:start_date AS TIMESTAMPTZ)
             )
-    finally:
-        engine.dispose()
+            AND (
+                CAST(:end_date AS TIMESTAMPTZ) IS NULL
+                OR w.measured_at < CAST(:end_date AS TIMESTAMPTZ)
+            )
+        GROUP BY c.city_name
+        ORDER BY avg_temperature DESC NULLS LAST;
+    """
+
+    return execute_query(query, {
+        "start_date": start_date,
+        "end_date": end_date,
+    })
+
+
+def get_precipitation_analysis(start_date=None, end_date=None, city=None):
+    """Return daily precipitation totals."""
+    query = """
+        SELECT
+            c.city_name,
+            DATE_TRUNC('day', w.measured_at) AS measured_date,
+            ROUND(SUM(w.precipitation_mm)::numeric, 2) AS daily_precipitation
+        FROM weather_measurements w
+        JOIN cities c ON c.city_id = w.city_id
+        WHERE (
+            CAST(:start_date AS TIMESTAMPTZ) IS NULL
+            OR w.measured_at >= CAST(:start_date AS TIMESTAMPTZ)
+        )
+          AND (
+            CAST(:end_date AS TIMESTAMPTZ) IS NULL
+            OR w.measured_at < CAST(:end_date AS TIMESTAMPTZ)
+        )
+          AND (
+            CAST(:city AS VARCHAR) IS NULL
+            OR c.city_name = CAST(:city AS VARCHAR)
+        )
+        GROUP BY c.city_name, DATE_TRUNC('day', w.measured_at)
+        ORDER BY measured_date;
+    """
+
+    return execute_query(query, {
+        "start_date": start_date,
+        "end_date": end_date,
+        "city": city,
+    })
 
 
 def get_ingestion_status():
+    """Summarise ingestion outcomes."""
     query = """
         SELECT
             status,
@@ -110,10 +199,36 @@ def get_ingestion_status():
         ORDER BY status;
     """
 
-    engine = get_database_engine()
+    return execute_query(query)
 
-    try:
-        with engine.connect() as connection:
-            return pd.read_sql(text(query), connection)
-    finally:
-        engine.dispose()
+
+def get_data_quality_summary():
+    """Identify missing or invalid weather measurements."""
+    query = """
+        SELECT
+            COUNT(*) AS total_records,
+            COUNT(*) FILTER (
+                WHERE temperature_c IS NULL
+            ) AS missing_temperature,
+            COUNT(*) FILTER (
+                WHERE relative_humidity IS NULL
+            ) AS missing_humidity,
+            COUNT(*) FILTER (
+                WHERE wind_speed_kmh IS NULL
+            ) AS missing_wind_speed,
+            COUNT(*) FILTER (
+                WHERE precipitation_mm IS NULL
+            ) AS missing_precipitation,
+            COUNT(*) FILTER (
+                WHERE temperature_c < -90 OR temperature_c > 60
+            ) AS invalid_temperature,
+            COUNT(*) FILTER (
+                WHERE relative_humidity < 0 OR relative_humidity > 100
+            ) AS invalid_humidity,
+            COUNT(*) FILTER (
+                WHERE wind_speed_kmh < 0
+            ) AS invalid_wind_speed
+        FROM weather_measurements;
+    """
+
+    return execute_query(query)
