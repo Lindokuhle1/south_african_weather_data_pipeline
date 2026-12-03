@@ -7,9 +7,37 @@ from dashboard.exports import (
     export_city_summary_csv,
 )
 
+from dashboard.queries import (
+    get_weather_measurements_paginated,
+    get_weather_measurements_count,
+)
+
 import sys
 
 import streamlit as st
+
+
+@st.cache_data(ttl=60)
+def load_weather_page(start, end, city, page, page_size):
+    return get_weather_measurements_paginated(
+        start_date=start,
+        end_date=end,
+        city=city,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@st.cache_data(ttl=60)
+def load_weather_count(start, end, city):
+    result = get_weather_measurements_count(
+        start_date=start,
+        end_date=end,
+        city=city,
+    )
+
+    return int(result.iloc[0]["total_records"])
+
 
 # Ensure the project root is available for imports.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -249,8 +277,80 @@ st.divider()
 # WEATHER DATA TABLE
 # --------------------------------------------------
 
-with st.expander("View Weather Measurements"):
-    render_weather_table(timeseries)
+
+# --------------------------------------------------
+# PAGINATED WEATHER MEASUREMENTS
+# --------------------------------------------------
+
+st.header("Weather Measurements")
+
+page_size = st.selectbox(
+    "Records per page",
+    options=[25, 50, 100, 250],
+    index=2,
+)
+
+try:
+    total_records = load_weather_count(
+        start_date,
+        query_end_date,
+        city_filter,
+    )
+
+    total_pages = max(
+        1,
+        (total_records + page_size - 1) // page_size,
+    )
+
+    if "weather_page" not in st.session_state:
+        st.session_state.weather_page = 1
+
+    if st.session_state.weather_page > total_pages:
+        st.session_state.weather_page = total_pages
+
+    col1, col2, col3 = st.columns([1, 2, 1])
+
+    with col1:
+        if st.button(
+            "Previous",
+            disabled=st.session_state.weather_page <= 1,
+        ):
+            st.session_state.weather_page -= 1
+            st.rerun()
+
+    with col2:
+        st.write(
+            f"Page {st.session_state.weather_page} "
+            f"of {total_pages}"
+        )
+
+    with col3:
+        if st.button(
+            "Next",
+            disabled=st.session_state.weather_page >= total_pages,
+        ):
+            st.session_state.weather_page += 1
+            st.rerun()
+
+    weather_page = load_weather_page(
+        start_date,
+        query_end_date,
+        city_filter,
+        st.session_state.weather_page,
+        page_size,
+    )
+
+    render_weather_table(weather_page)
+
+    st.caption(
+        f"{total_records:,} matching records. "
+        f"Displaying up to {page_size} records per page."
+    )
+
+except Exception as error:
+    st.error("Unable to load paginated weather measurements.")
+    st.exception(error)
+
 
 st.caption(
     "South African Weather Data Pipeline | "

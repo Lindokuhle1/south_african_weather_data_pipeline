@@ -232,3 +232,95 @@ def get_data_quality_summary():
     """
 
     return execute_query(query)
+
+
+def get_weather_measurements_paginated(
+    start_date=None,
+    end_date=None,
+    city=None,
+    page=1,
+    page_size=100,
+):
+    """
+    Retrieve a specific page of weather measurements.
+
+    Args:
+        page: Page number, starting at 1.
+        page_size: Number of records per page.
+    """
+    if page < 1:
+        raise ValueError("Page must be greater than or equal to 1.")
+
+    if page_size < 1 or page_size > 1000:
+        raise ValueError("Page size must be between 1 and 1000.")
+
+    offset = (page - 1) * page_size
+
+    query = """
+        SELECT
+            c.city_name,
+            w.measured_at,
+            w.temperature_c,
+            w.relative_humidity,
+            w.wind_speed_kmh,
+            w.precipitation_mm
+        FROM weather_measurements w
+        JOIN cities c
+            ON c.city_id = w.city_id
+        WHERE (
+            CAST(:start_date AS TIMESTAMPTZ) IS NULL
+            OR w.measured_at >= CAST(:start_date AS TIMESTAMPTZ)
+        )
+          AND (
+            CAST(:end_date AS TIMESTAMPTZ) IS NULL
+            OR w.measured_at < CAST(:end_date AS TIMESTAMPTZ)
+        )
+          AND (
+            CAST(:city AS VARCHAR) IS NULL
+            OR c.city_name = CAST(:city AS VARCHAR)
+        )
+        ORDER BY w.measured_at DESC, c.city_name
+        LIMIT :page_size
+        OFFSET :offset;
+    """
+
+    return execute_query(query, {
+        "start_date": start_date,
+        "end_date": end_date,
+        "city": city,
+        "page_size": page_size,
+        "offset": offset,
+    })
+
+
+def get_weather_measurements_count(
+    start_date=None,
+    end_date=None,
+    city=None,
+):
+    """Count measurements matching the selected filters."""
+
+    query = """
+        SELECT COUNT(*) AS total_records
+        FROM weather_measurements w
+        JOIN cities c
+            ON c.city_id = w.city_id
+        WHERE (
+            CAST(:start_date AS TIMESTAMPTZ) IS NULL
+            OR w.measured_at >= CAST(:start_date AS TIMESTAMPTZ)
+        )
+          AND (
+            CAST(:end_date AS TIMESTAMPTZ) IS NULL
+            OR w.measured_at < CAST(:end_date AS TIMESTAMPTZ)
+        )
+          AND (
+            CAST(:city AS VARCHAR) IS NULL
+            OR c.city_name = CAST(:city AS VARCHAR)
+        );
+    """
+
+    return execute_query(query, {
+        "start_date": start_date,
+        "end_date": end_date,
+        "city": city,
+    })
