@@ -12,6 +12,13 @@ ARCHIVE_BASE_URL = "https://archive-api.open-meteo.com/v1/archive"
 
 
 def create_http_session():
+<<<<<<< HEAD
+=======
+    """
+    Create an HTTP session with retry handling.
+    """
+
+>>>>>>> e49d161 (adding historical and unit test)
     retry_strategy = Retry(
         total=3,
         connect=3,
@@ -33,6 +40,13 @@ def create_http_session():
 
 
 def validate_date_range(start_date, end_date):
+<<<<<<< HEAD
+=======
+    """
+    Validate historical extraction dates.
+    """
+
+>>>>>>> e49d161 (adding historical and unit test)
     try:
         start = datetime.strptime(start_date, "%Y-%m-%d")
         end = datetime.strptime(end_date, "%Y-%m-%d")
@@ -48,6 +62,13 @@ def validate_date_range(start_date, end_date):
 
 
 def fetch_historical_weather(city, start_date, end_date):
+<<<<<<< HEAD
+=======
+    """
+    Extract historical hourly weather data for a city.
+    """
+
+>>>>>>> e49d161 (adding historical and unit test)
     validate_date_range(start_date, end_date)
 
     params = {
