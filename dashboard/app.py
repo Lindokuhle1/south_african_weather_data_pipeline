@@ -2,6 +2,17 @@
 from datetime import date, timedelta
 from pathlib import Path
 
+from dashboard.queries import (
+    get_weather_summary,
+    get_weather_timeseries,
+    get_daily_weather_trends,
+    get_city_comparison,
+    get_precipitation_analysis,
+    get_ingestion_status,
+    get_data_quality_summary,
+    get_weather_aggregated,
+)
+
 from dashboard.exports import (
     export_weather_csv,
     export_city_summary_csv,
