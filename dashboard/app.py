@@ -1,6 +1,12 @@
 
 from datetime import date, timedelta
 from pathlib import Path
+from turtle import pd
+
+from dashboard.queries import (
+    # Keep your existing imports
+    get_weather_aggregated,
+)
 
 from dashboard.queries import (
     get_weather_summary,
@@ -27,6 +33,14 @@ import sys
 
 import streamlit as st
 
+@st.cache_data(ttl=60)
+def load_aggregated_weather(start, end, city, interval):
+    return get_weather_aggregated(
+        start_date=start,
+        end_date=end,
+        city=city,
+        interval=interval
+    )
 
 @st.cache_data(ttl=60)
 def load_aggregated_weather(start, end, city, interval):
@@ -105,6 +119,7 @@ from dashboard.queries import (
     get_ingestion_status,
     get_data_quality_summary,
 )
+
 
 
 # --------------------------------------------------
@@ -444,3 +459,13 @@ except Exception as error:
     st.stop()
 
 
+try:
+    aggregated_weather = load_aggregated_weather(
+        start_date,
+        end_date,
+        selected_city,
+        aggregation_interval
+    )
+except Exception as error:
+    st.error(f"Could not load aggregated weather data: {error}")
+    aggregated_weather = pd.DataFrame()
