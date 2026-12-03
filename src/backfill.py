@@ -47,7 +47,23 @@ def generate_monthly_ranges(start_date, end_date):
     return ranges
 
 
-def run_backfill(start_date, end_date):
+def run_backfill(start_date, end_date, city_name=None):
+    if city_name:
+        selected_cities = [
+            city for city in CITIES
+            if city["name"].lower() == city_name.lower()
+        ]
+
+        if not selected_cities:
+            valid_cities = ", ".join(
+                city["name"] for city in CITIES
+            )
+            raise ValueError(
+                f"Unknown city: {city_name}. "
+                f"Available cities: {valid_cities}"
+            )
+    else:
+        selected_cities = CITIES
     monthly_ranges = generate_monthly_ranges(
         start_date,
         end_date
@@ -62,10 +78,10 @@ def run_backfill(start_date, end_date):
     logger.info("Starting historical weather backfill")
     logger.info("Date range: %s to %s", start_date, end_date)
     logger.info("Monthly batches: %s", len(monthly_ranges))
-    logger.info("Cities: %s", len(CITIES))
+    logger.info("Cities: %s", len(selected_cities))
 
     try:
-        for city in CITIES:
+        for city in selected_cities:
             logger.info("Processing city: %s", city["name"])
 
             for batch_start, batch_end in monthly_ranges:
@@ -124,6 +140,11 @@ def main():
         "--end-date",
         required=True,
         help="End date in YYYY-MM-DD format",
+    )
+    parser.add_argument(
+    "--city",
+    required=False,
+    help="Optional city filter, e.g. Cape Town",
     )
 
     args = parser.parse_args()
