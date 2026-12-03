@@ -21,6 +21,13 @@ if str(PROJECT_ROOT) not in sys.path:
 # PROJECT IMPORTS
 # --------------------------------------------------
 
+from dashboard.admin import render_admin_dashboard
+
+from src.auth.permissions import (
+    Permission,
+    has_permission,
+)
+
 from dashboard.auth_ui import (
     render_login_page,
     render_signup_page,
@@ -130,6 +137,11 @@ if not st.session_state["authenticated"]:
 
 current_user = st.session_state["user"]
 
+
+# --------------------------------------------------
+# USER INFORMATION
+# --------------------------------------------------
+
 st.sidebar.success(
     f"Logged in as: {current_user['email']}"
 )
@@ -138,7 +150,50 @@ st.sidebar.caption(
     f"Role: {current_user['role'].title()}"
 )
 
+st.sidebar.divider()
+
+
+# --------------------------------------------------
+# APPLICATION NAVIGATION
+# --------------------------------------------------
+
+page_options = ["Weather Dashboard"]
+
+if has_permission(current_user, Permission.VIEW_USERS):
+    page_options.append("User Administration")
+
+if "app_navigation" not in st.session_state:
+    st.session_state["app_navigation"] = "Weather Dashboard"
+
+# Reset navigation if the user's permissions no longer
+# allow access to the selected page.
+if st.session_state["app_navigation"] not in page_options:
+    st.session_state["app_navigation"] = "Weather Dashboard"
+
+selected_page = st.sidebar.radio(
+    "Navigation",
+    options=page_options,
+    key="app_navigation",
+)
+
+st.sidebar.divider()
+
 render_logout_button()
+
+
+# --------------------------------------------------
+# PAGE ROUTING
+# --------------------------------------------------
+
+if selected_page == "User Administration":
+
+    if has_permission(current_user, Permission.VIEW_USERS):
+        render_admin_dashboard(current_user)
+    else:
+        st.error("You do not have permission to access this page.")
+
+    # Prevent weather dashboard code from executing.
+    st.stop()
 
 
 # --------------------------------------------------
@@ -220,6 +275,10 @@ if start_date > end_date:
 # SQL end-date filtering is exclusive.
 query_end_date = end_date + timedelta(days=1)
 
+
+# --------------------------------------------------
+# CITY FILTER
+# --------------------------------------------------
 
 city_options = [
     "All Cities",
@@ -547,35 +606,42 @@ st.divider()
 # DATA EXPORT
 # --------------------------------------------------
 
-st.header("Export Data")
+if has_permission(current_user, Permission.EXPORT_REPORTS):
 
-st.write(
-    "Download weather measurements and city summaries "
-    "using the currently selected filters."
-)
+    st.header("Export Data")
 
-col1, col2 = st.columns(2)
-
-with col1:
-
-    st.download_button(
-        label="Download Weather Measurements",
-        data=export_weather_csv(timeseries),
-        file_name="weather_measurements.csv",
-        mime="text/csv",
-        disabled=timeseries.empty,
+    st.write(
+        "Download weather measurements and city summaries "
+        "using the currently selected filters."
     )
 
-with col2:
+    col1, col2 = st.columns(2)
 
-    st.download_button(
-        label="Download City Summary",
-        data=export_city_summary_csv(summary),
-        file_name="weather_city_summary.csv",
-        mime="text/csv",
-        disabled=summary.empty,
+    with col1:
+
+        st.download_button(
+            label="Download Weather Measurements",
+            data=export_weather_csv(timeseries),
+            file_name="weather_measurements.csv",
+            mime="text/csv",
+            disabled=timeseries.empty,
+        )
+
+    with col2:
+
+        st.download_button(
+            label="Download City Summary",
+            data=export_city_summary_csv(summary),
+            file_name="weather_city_summary.csv",
+            mime="text/csv",
+            disabled=summary.empty,
+        )
+
+else:
+
+    st.info(
+        "Your account does not have permission to export reports."
     )
-
 
 st.divider()
 

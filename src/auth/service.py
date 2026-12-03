@@ -6,9 +6,7 @@ from src.auth.security import hash_password, verify_password
 
 
 def authenticate_user(email: str, password: str):
-    """
-    Authenticate a user using email and password.
-    """
+    """Authenticate an active user using their email and password."""
 
     if not email or not password:
         return None
@@ -28,14 +26,16 @@ def authenticate_user(email: str, password: str):
         "user_id": user["user_id"],
         "email": user["email"],
         "role": user["role"],
-        "is_active": user["is_active"]
+        "is_active": user["is_active"],
     }
 
 
-def register_user(email: str, password: str, confirm_password: str):
-    """
-    Register a new dashboard user.
-    """
+def register_user(
+    email: str,
+    password: str,
+    confirm_password: str,
+):
+    """Register a new account with the least-privileged role."""
 
     email = email.strip().lower()
 
@@ -63,7 +63,9 @@ def register_user(email: str, password: str, confirm_password: str):
         return create_user(
             email=email,
             password_hash=password_hash,
-            role="user"
+            role="viewer",
         )
     except IntegrityError:
-        raise ValueError("An account with this email already exists.") from None
+        raise ValueError(
+            "An account with this email already exists."
+        ) from None
