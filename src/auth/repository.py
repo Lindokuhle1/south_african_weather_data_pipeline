@@ -574,6 +574,65 @@ def get_all_cities():
     finally:
         engine.dispose()
 
+def replace_user_city_access(
+    user_id: int,
+    city_ids: list[int],
+    assigned_by: int,
+):
+    """
+    Replace all city assignments for a user atomically.
+
+    An empty city_ids list revokes all city access.
+    """
+
+    delete_query = text("""
+        DELETE FROM user_city_access
+        WHERE user_id = :user_id
+    """)
+
+    insert_query = text("""
+        INSERT INTO user_city_access (
+            user_id,
+            city_id,
+            assigned_by
+        )
+        VALUES (
+            :user_id,
+            :city_id,
+            :assigned_by
+        )
+    """)
+
+    # Remove duplicate IDs and maintain deterministic ordering.
+    normalized_city_ids = sorted(set(city_ids))
+
+    engine = get_database_engine()
+
+    try:
+        with engine.begin() as connection:
+
+            connection.execute(
+                delete_query,
+                {"user_id": user_id},
+            )
+
+            if normalized_city_ids:
+                connection.execute(
+                    insert_query,
+                    [
+                        {
+                            "user_id": user_id,
+                            "city_id": city_id,
+                            "assigned_by": assigned_by,
+                        }
+                        for city_id in normalized_city_ids
+                    ],
+                )
+
+            return normalized_city_ids
+
+    finally:
+        engine.dispose()
 
 def revoke_invitation(token_hash: str):
     """Revoke a pending invitation."""
@@ -632,90 +691,6 @@ def get_invitation_by_token_hash(token_hash: str):
             invitation = result.mappings().first()
 
             return dict(invitation) if invitation else None
-
-    finally:
-        engine.dispose()
-
-
-def activate_invitation(token_hash: str, password_hash: str):
-    """Atomically create a user and accept a valid invitation."""
-
-    select_query = text("""
-        SELECT
-            invitation_id,
-            email,
-            role
-        FROM user_invitations
-        WHERE token_hash = :token_hash
-          AND accepted_at IS NULL
-          AND revoked_at IS NULL
-          AND expires_at > CURRENT_TIMESTAMP
-        FOR UPDATE
-    """)
-
-    insert_user_query = text("""
-        INSERT INTO users (
-            email,
-            password_hash,
-            role,
-            is_active
-        )
-        VALUES (
-            :email,
-            :password_hash,
-            :role,
-            TRUE
-        )
-        RETURNING
-            user_id,
-            email,
-            role,
-            is_active,
-            created_at
-    """)
-
-    accept_query = text("""
-        UPDATE user_invitations
-        SET accepted_at = CURRENT_TIMESTAMP
-        WHERE invitation_id = :invitation_id
-          AND accepted_at IS NULL
-          AND revoked_at IS NULL
-    """)
-
-    engine = get_database_engine()
-
-    try:
-        with engine.begin() as connection:
-
-            invitation_result = connection.execute(
-                select_query,
-                {"token_hash": token_hash},
-            )
-
-            invitation = invitation_result.mappings().first()
-
-            if not invitation:
-                return None
-
-            user_result = connection.execute(
-                insert_user_query,
-                {
-                    "email": invitation["email"],
-                    "password_hash": password_hash,
-                    "role": invitation["role"],
-                },
-            )
-
-            user = dict(user_result.mappings().one())
-
-            connection.execute(
-                accept_query,
-                {
-                    "invitation_id": invitation["invitation_id"],
-                },
-            )
-
-            return user
 
     finally:
         engine.dispose()

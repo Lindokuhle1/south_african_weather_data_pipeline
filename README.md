@@ -1,14 +1,21 @@
 # South African Weather Data Pipeline
 
-A Python-based data engineering project that collects hourly weather data for major South African cities using the [Open-Meteo API](https://open-meteo.com/), processes the data using Pandas, validates data quality, and stores the results in PostgreSQL.
+A Python data engineering application that collects weather data for selected South African cities using the [Open-Meteo API](https://open-meteo.com/), transforms and validates the data, and stores it in PostgreSQL. The project also includes a Streamlit analytics dashboard, authentication, role-based permissions, and city-level data access controls.
 
-The project includes an interactive Streamlit analytics dashboard, user authentication, and role-based access control.
+> **Project status:** Active development. Some application workflows and deployment capabilities remain under development. See [Project status](#project-status).
 
-## 1. Project Overview
+## 1. Overview
 
-The South African Weather Data Pipeline demonstrates an end-to-end data engineering workflow, from API extraction to data storage, analytics, visualisation and application access management.
+The project demonstrates an end-to-end data engineering workflow:
 
-Supported cities:
+1. Extract weather observations from Open-Meteo.
+2. Transform API responses into structured records using Pandas.
+3. Validate records before loading.
+4. Persist measurements and ingestion information in PostgreSQL.
+5. Explore the data through a Streamlit dashboard.
+6. Control application features and city-level data visibility through authentication and authorization.
+
+Supported cities currently include:
 
 - Cape Town
 - Johannesburg
@@ -16,118 +23,108 @@ Supported cities:
 - Pretoria
 - Bloemfontein
 
-The application extracts historical and forecast weather observations, transforms API responses into structured records, validates the data, and loads the results into PostgreSQL.
-
-Users access weather analytics through an interactive dashboard. Different application roles determine which administrative and analytical features they can access.
+The configured city list may be extended as the project develops.
 
 ## 2. Architecture
 
-### Data Engineering Architecture
+### Data pipeline
 
 ```text
-              Open-Meteo API
-                     |
-                     v
-                 Extraction
-                     |
-                     v
-                Transformation
-                   (Pandas)
-                     |
-                     v
-                  Validation
-                     |
-                     v
-                   Loading
-                     |
-                     v
-                 PostgreSQL
-                     |
-              +------+------+
-              |             |
-              v             v
-        Ingestion Logs   Analytics
-                            |
-                            v
-                     Streamlit Dashboard
+Open-Meteo API
+      |
+      v
+Extraction
+      |
+      v
+Transformation (Pandas)
+      |
+      v
+Validation
+      |
+      v
+Loading (SQLAlchemy)
+      |
+      v
+PostgreSQL
+      |
+      +------> Dashboard queries
+      |
+      +------> Ingestion and quality reporting
 ```
 
-### Application Architecture
+### Application access
 
 ```text
                  Streamlit Application
                           |
                           v
-                   Authentication
+                    Authentication
                           |
                           v
-                  Role-Based Access
-                          |
-           +--------------+--------------+
-           |              |              |
-           v              v              v
-       Super Admin      Admin         Analyst
-           |              |              |
-           +--------------+              |
-                          |               |
-                          v               v
-                     User Management  Analytics
+                 Role-based permissions
                           |
                           v
-                        Viewer
+                City-level access scope
                           |
-                          v
-                   Read-only Dashboard
+             +------------+------------+
+             |            |            |
+         Super Admin    Admin       Analyst / Viewer
+             |            |            |
+             +------------+            |
+                    |                  |
+             User administration   Weather dashboard
 ```
+
+The application applies access restrictions in the query layer as well as in the user interface. Hiding a dashboard control is not treated as sufficient authorization.
 
 ## 3. Technology Stack
 
 | Technology | Purpose |
 |---|---|
-| Python | Application and pipeline development |
-| Requests | API extraction |
+| Python | Pipeline and application development |
+| Requests | HTTP API communication |
 | Pandas | Data transformation and analysis |
 | PostgreSQL | Relational data storage |
-| SQLAlchemy | Database connectivity |
-| Docker | Database containerisation |
-| Pytest | Automated testing |
+| SQLAlchemy | Database access and SQL execution |
+| Docker Compose | Local PostgreSQL environment |
+| Pytest | Automated tests |
 | APScheduler | Scheduled pipeline execution |
-| Python Logging | Application monitoring |
-| Streamlit | Interactive dashboard |
+| Python logging | Application and pipeline logs |
+| Streamlit | Analytics and administration interface |
 | Plotly | Data visualisation |
 | bcrypt | Password hashing |
-| Open-Meteo | Weather data source |
-| Git | Version control |
+| Open-Meteo | Weather data provider |
+| Git / GitHub Actions | Version control and CI |
 
-## 4. Project Structure
+## 4. Repository Structure
+
+The repository evolves as features are added. The main areas include:
 
 ```text
 south_african_weather_data_pipeline/
-│
 ├── dashboard/
-│   ├── __init__.py
 │   ├── app.py
 │   ├── auth_ui.py
+│   ├── admin.py
 │   ├── components.py
 │   ├── queries.py
 │   └── exports.py
-│
 ├── docs/
-├── logs/
-│
+│   └── architecture.md
+├── migrations/
 ├── sql/
 │   ├── schema.sql
 │   ├── auth_schema.sql
-│   └── data_quality_checks.sql
-│
+│   └── migrations/
 ├── src/
 │   ├── auth/
-│   │   ├── __init__.py
 │   │   ├── security.py
 │   │   ├── repository.py
 │   │   ├── service.py
-│   │   └── permissions.py
-│   │
+│   │   ├── permissions.py
+│   │   ├── admin_service.py
+│   │   ├── invitation_service.py
+│   │   └── email_service.py
 │   ├── extraction/
 │   ├── transformation/
 │   ├── validation/
@@ -135,92 +132,118 @@ south_african_weather_data_pipeline/
 │   ├── utils/
 │   ├── main.py
 │   └── scheduler.py
-│
 ├── tests/
 │   ├── unit/
 │   └── integration/
-│
 ├── .env.example
-├── .gitignore
 ├── docker-compose.yml
 ├── requirements.txt
+├── CHANGELOG.md
+├── CONTRIBUTING.md
 └── README.md
 ```
 
+Some modules and directories may differ between branches or development stages. Use the repository itself as the source of truth.
+
 ## 5. Prerequisites
 
-- Python 3.12 or later
-- Docker Desktop
-- Git
+- Python version supported by the dependencies in `requirements.txt`.
+- Docker Desktop or Docker Engine with Docker Compose.
+- Git.
+- Access to the Open-Meteo API.
+- SMTP credentials for testing invitation email delivery.
 
-## 6. Installation
+Use the Python version specified by the project configuration, if one is defined. The local development environment has been tested with Python 3.14.6, but dependency compatibility should be checked before changing Python versions.
 
-Clone the repository:
+## 6. Local Setup
+
+Clone the repository and enter the project directory:
 
 ```bash
 git clone <repository-url>
 cd south_african_weather_data_pipeline
 ```
 
-Create a virtual environment:
+Create and activate a virtual environment:
 
 ```bash
 python -m venv .venv
-```
-
-Activate it on macOS/Linux:
-
-```bash
 source .venv/bin/activate
 ```
 
 Install dependencies:
 
 ```bash
+python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-## 7. Environment Configuration
-
-Create your local environment file:
+Create a local environment file:
 
 ```bash
 cp .env.example .env
 ```
 
-Example configuration:
+Populate the required values locally. Do not commit `.env`.
+
+## 7. Environment Configuration
+
+The application uses environment variables for database connectivity, API configuration, scheduling, authentication and email delivery.
+
+Database settings:
 
 ```dotenv
 DB_HOST=localhost
 DB_PORT=5435
 DB_NAME=weather_analytics
 DB_USER=weather_admin
-DB_PASSWORD=your_database_password
+DB_PASSWORD=replace_with_local_password
+```
 
+Pipeline settings may include:
+
+```dotenv
 OPEN_METEO_BASE_URL=https://api.open-meteo.com/v1/forecast
-
 SCHEDULER_TIMEZONE=Africa/Johannesburg
 SCHEDULER_HOUR=6
 SCHEDULER_MINUTE=0
 ```
 
-Never commit `.env` to version control.
+Authentication and invitation settings:
+
+```dotenv
+OTP_SECRET=replace_with_a_long_random_secret
+APP_BASE_URL=http://localhost:8501
+```
+
+Email delivery settings depend on the SMTP provider:
+
+```dotenv
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USERNAME=your_smtp_username
+SMTP_PASSWORD=your_smtp_app_password
+EMAIL_FROM=your_sender_address
+```
+
+These are configuration examples, not production credentials. Use a dedicated SMTP credential or app password where required by the provider. Never paste secrets into source files, issue trackers or documentation.
+
+The application must have a valid `OTP_SECRET` to generate and verify invitation OTP hashes. `APP_BASE_URL` is used to construct invitation activation links. SMTP configuration is required to deliver invitation emails.
 
 ## 8. Database Setup
 
-Start PostgreSQL:
+Start the local database:
 
 ```bash
 docker compose up -d
-```
-
-Verify the container:
-
-```bash
 docker compose ps
 ```
 
-Create the database tables:
+The local development configuration currently uses the `weather_postgres` container and maps PostgreSQL to host port `5435`. Confirm the actual values in `docker-compose.yml` and `.env` before running database commands.
+
+The repository contains SQL schema files and SQL migrations, as well as an Alembic migrations directory. Follow the database setup instructions for the current branch and avoid applying the same schema changes twice.
+
+For the base SQL schema, the existing setup has used:
 
 ```bash
 docker exec -i weather_postgres psql \
@@ -228,7 +251,7 @@ docker exec -i weather_postgres psql \
   -d weather_analytics < sql/schema.sql
 ```
 
-Create authentication tables:
+Authentication schema setup has used:
 
 ```bash
 docker exec -i weather_postgres psql \
@@ -236,186 +259,124 @@ docker exec -i weather_postgres psql \
   -d weather_analytics < sql/auth_schema.sql
 ```
 
-Apply additional database migrations when required.
+Apply incremental migrations in their intended order. Do not rerun a migration that has already been applied unless it is explicitly designed to be repeatable.
 
 ## 9. Run the Pipeline
+
+Run the pipeline entry point:
 
 ```bash
 python -m src.main
 ```
 
-The pipeline performs:
+The pipeline is responsible for orchestrating extraction, transformation, validation and loading. The exact API variables, supported date ranges and failure behaviour are defined in the corresponding source modules.
 
-1. Extraction of weather data.
-2. Transformation into structured records.
-3. Data validation.
-4. Loading into PostgreSQL.
-5. Recording of ingestion execution details.
+## 10. Historical Backfill
 
-## 10. Historical Data Backfilling
+Historical backfilling is used to populate the database with observations from earlier dates. Consult the current backfill implementation and its command-line options before executing it. Avoid assuming that a backfill is idempotent unless the loading logic and database constraints guarantee that behaviour.
 
-Historical backfilling retrieves weather observations for previous dates, providing a larger dataset for historical analysis.
+## 11. Scheduler
 
-Refer to the backfill module and its configuration for the supported date range and execution command.
-
-## 11. Run the Scheduler
+Run the scheduler:
 
 ```bash
 python -m src.scheduler
 ```
 
-The default execution time is 06:00 in the `Africa/Johannesburg` timezone.
+The configured default schedule is daily at 06:00 in the `Africa/Johannesburg` timezone. The actual execution time is controlled by the scheduler configuration and environment variables.
 
-Configure the schedule using `.env`.
+## 12. Streamlit Dashboard
 
-## 12. Analytics Dashboard
-
-Start the Streamlit dashboard:
+Start the dashboard:
 
 ```bash
 python -m streamlit run dashboard/app.py
 ```
 
-Dashboard features:
+Implemented dashboard functionality includes weather summary metrics, time-series visualisations, city comparisons, daily trends, precipitation analysis, data-quality information, ingestion status, paginated measurements, filters and CSV exports. Aggregated views support configured time intervals.
 
-- Weather summary KPI cards.
-- Average temperature and humidity.
-- Temperature and humidity time-series charts.
-- City comparisons.
-- Daily weather trends.
-- Precipitation analysis.
-- Data quality metrics.
-- Pipeline ingestion status.
-- Paginated weather measurements.
-- CSV exports.
-- Hourly, daily, weekly and monthly aggregated weather trends.
-- Date and city filters.
+Feature availability is also controlled by the authenticated user's role and city assignments.
 
-## 13. Authentication and Role-Based Access Control
+## 13. Authentication and Authorization
 
-The application uses role-based access control (RBAC) to determine which features authenticated users can access.
+The application uses authenticated user records and role-based permissions. The permission definitions are maintained in `src/auth/permissions.py`.
 
-### 13.1 Available Roles
+### Roles
 
-| Role | Description |
+| Role | Purpose |
 |---|---|
-| `super_admin` | Full application and administrator management privileges |
-| `admin` | User management and system administration |
-| `analyst` | Weather analytics, data quality and report exports |
-| `viewer` | Read-only dashboard access |
+| `super_admin` | Full administrative authority, including elevated role management |
+| `admin` | Operational user administration within assigned city scope |
+| `analyst` | Weather analysis and report export |
+| `viewer` | Read-only weather dashboard access |
 
-### 13.2 Role Permissions
+### Permission summary
 
-| Permission | Super Admin | Admin | Analyst | Viewer |
+| Capability | Super Admin | Admin | Analyst | Viewer |
 |---|:---:|:---:|:---:|:---:|
-| Access weather dashboard | Yes | Yes | Yes | Yes |
-| View weather analytics | Yes | Yes | Yes | Yes |
+| View dashboard and analytics | Yes | Yes | Yes | Yes |
 | Apply dashboard filters | Yes | Yes | Yes | Yes |
-| Export CSV reports | Yes | Yes | Yes | No |
-| View data quality metrics | Yes | Yes | Yes | Yes |
+| Export reports | Yes | Yes | Yes | No |
+| View data quality | Yes | Yes | Yes | Yes |
 | View ingestion status | Yes | Yes | Yes | Yes |
-| View registered users | Yes | Yes | No | No |
-| Create user accounts | Yes | Yes | No | No |
+| View users | Yes | Yes | No | No |
+| Create/invite users | Yes | Yes | No | No |
 | Edit user accounts | Yes | Yes | No | No |
 | Activate/deactivate users | Yes | Yes | No | No |
 | Assign analyst/viewer roles | Yes | Yes | No | No |
 | Assign administrator roles | Yes | No | No | No |
-| Manage administrators | Yes | No | No | No |
-| Manage system configuration | Yes | No | No | No |
-| Access audit logs | Yes | Yes | No | No |
+| Manage Super Admin roles | Yes | No | No | No |
+| View audit logs | Yes | Yes | No | No |
+| Manage system settings | Yes | No | No | No |
 
-### 13.3 Super Admin
+The table is a summary of the role permission configuration. Individual operations must also enforce target-user and city-scope restrictions.
 
-The Super Admin has the highest level of access.
+### City-level access
 
-Responsibilities:
+Weather data access is restricted by assigned city IDs:
 
-- Manage all application users.
-- Create and manage administrators.
-- Assign and revoke administrative roles.
-- Configure application permissions.
-- Access system monitoring.
-- Review administrative audit logs.
-- Manage application configuration.
+- Super Admin users can access all configured cities.
+- Admin, Analyst and Viewer users can access only their assigned cities.
+- A user with no assigned cities receives no weather records.
+- A selected dashboard city further narrows the user's permitted city scope.
+- Query functions apply the scope in SQL; dashboard filtering alone is not the security boundary.
+- Cache keys include user/access scope to prevent one user's cached results from being served to another user.
 
-### 13.4 Admin
+The city assignment relationship is stored in `user_city_access`. The invitation record also stores the initial `city_id` to be assigned when the invitee activates the account.
 
-Administrators manage day-to-day application access.
+### User invitations and activation
 
-Responsibilities:
+The invitation service supports an administrator-driven account creation workflow:
 
-- Register new users.
-- Edit user information.
-- Assign analyst and viewer roles.
-- Activate and deactivate accounts.
-- View user statistics.
-- Monitor application activity.
-- Review audit logs.
+1. An authorized administrator supplies the invitee's email, role and initial city.
+2. The service validates the role and city.
+3. An administrator may invite users only into cities assigned to that administrator.
+4. A Super Admin may select any existing city.
+5. The application generates a high-entropy invitation token and a six-digit OTP.
+6. The database stores hashes of the token and OTP rather than their plain values.
+7. The invitee receives an email containing the activation link and OTP.
+8. The invitee verifies the OTP and creates their own password.
+9. Account activation creates the user and initial city assignment in the database.
 
-Administrators cannot create or modify Super Admin accounts.
+Current expiry settings are 24 hours for the invitation and 10 minutes for the OTP. The OTP verification process is configured for a maximum of five attempts.
 
-### 13.5 Analyst
+If email delivery fails, the service attempts to revoke the newly created invitation. The administrator-facing invitation workflow and end-to-end SMTP delivery should be verified in the running application before treating the entire workflow as production-ready.
 
-Analysts work with the weather dataset.
+### Password and account security
 
-Responsibilities:
+The activation service enforces a minimum password length of 12 characters and a maximum of 72 UTF-8 bytes to remain compatible with the configured password hashing approach. Passwords are hashed before storage. Invitation tokens and OTPs are hashed before persistence.
 
-- Access weather analytics.
-- Compare cities.
-- Analyse temperature and humidity trends.
-- Review precipitation.
-- Monitor data quality.
-- Export weather reports.
+Do not grant privileges based solely on user-submitted form values. Authorization must be checked in service functions and protected data queries.
 
-Analysts cannot manage user accounts.
+## 14. Initial Administrator Provisioning
 
-### 13.6 Viewer
+A first Super Admin account must be provisioned through a controlled, trusted process. Do not rely on a public signup form to create privileged users.
 
-Viewers have read-only access.
+The former example identifier `admin@example.com` is not a guaranteed pre-created account. Do not assume that a default account or password exists in a newly created database.
 
-Responsibilities:
+Never hard-code initial administrator credentials or commit them to source control.
 
-- View dashboard KPIs.
-- Explore weather charts.
-- Apply available filters.
-- View weather trends.
-- Review dashboard information.
-
-Viewers cannot export reports or manage application users.
-
-## 14. Initial Administrator Account
-
-The application requires an initial administrator account to manage user access.
-
-For local development, use the following account identifier:
-
-| Field | Value |
-|---|---|
-| Email | `admin@example.com` |
-| Role | `super_admin` |
-| Password | Set locally during administrator provisioning |
-
-The initial administrator must be created through a controlled provisioning process.
-
-Do not hard-code passwords in the application or commit actual credentials to the repository.
-
-New registrations must receive the `viewer` role by default. Users must not be able to select their own administrative privileges during signup.
-
-## 15. Security Considerations
-
-Security practices include:
-
-- Password hashing using bcrypt.
-- No plain-text password storage.
-- Environment-based database configuration.
-- Role-based access checks.
-- Account activation checks.
-- Restricted administrator management.
-- Protection against unauthorised role changes.
-
-Before production deployment, implement secure session management, login rate limiting, audit logging and appropriate protection against unauthorised account changes.
-
-## 16. Testing
+## 15. Testing
 
 Run unit tests:
 
@@ -429,85 +390,63 @@ Run integration tests:
 python -m pytest -v tests/integration/
 ```
 
-Run all tests:
+Run the full suite:
 
 ```bash
 python -m pytest -v
 ```
 
-Compile the dashboard:
+Compile the application modules:
 
 ```bash
-python -m py_compile dashboard/app.py dashboard/auth_ui.py
+python -m compileall -q src dashboard
 ```
 
-## 17. Data Quality
+Relevant access-control tests should cover at least:
 
-The pipeline validates:
+- Super Admin access to all cities.
+- Admin, Analyst and Viewer access to assigned cities only.
+- No weather access when a user has no city assignments.
+- City filters cannot expand a user's permitted scope.
+- Exports use the same city scope as dashboard queries.
+- Cache entries are isolated by user/access scope.
+- Administrators cannot assign cities outside their own scope.
+- OTP verification is required before invitation activation.
+- Activation assigns the invitation's initial city.
 
-- Missing measurement timestamps.
-- Missing city names.
-- Invalid temperature values.
-- Relative humidity outside 0–100%.
-- Negative wind speeds.
-- Negative precipitation.
-- Duplicate city measurement timestamps.
+Integration tests require a configured test database. Do not run destructive tests against production data.
 
-Additional SQL checks are available in:
+## 16. Data Quality
 
-```text
-sql/data_quality_checks.sql
-```
+The pipeline's validation and data-quality reporting address measurement integrity, including missing timestamps, missing city information, invalid temperature or humidity values, negative wind or precipitation measurements, and duplicate city/timestamp observations.
 
-## 18. Logging and Monitoring
+The precise validation rules are implemented in `src/validation/` and the SQL checks. Keep documentation aligned with those implementations when validation thresholds change.
 
-Application logs are written to:
+## 17. Logging and Monitoring
 
-```text
-logs/pipeline.log
-```
+Python logging is used for application and pipeline diagnostics. The project also persists ingestion execution information in PostgreSQL. Confirm the configured log path and database table names from the active configuration/schema rather than assuming that local and deployed environments use identical paths.
 
-Ingestion execution details are stored in PostgreSQL in the `ingestion_logs` table.
+Do not log passwords, invitation tokens, OTP values, SMTP credentials or database secrets.
 
-These include:
+## 18. Data Sources
 
-- Ingestion status.
-- Records extracted.
-- Start and completion timestamps.
-- Execution duration.
-- Error messages.
+- Forecast API: https://api.open-meteo.com/v1/forecast
+- Historical archive API: https://archive-api.open-meteo.com/v1/archive
+- Provider documentation: https://open-meteo.com/
 
-Future administrative monitoring will extend visibility into application activity and system operations.
+Observe the provider's applicable API usage requirements and data terms.
 
-## 19. Future Improvements
+## 19. Project Status
 
-- Complete the administrative dashboard.
-- Implement full user and role management.
-- Add administrative audit logging.
-- Improve pipeline monitoring and alerting.
-- Dockerise the complete application.
-- Implement CI/CD using GitHub Actions.
-- Deploy scheduled ingestion using Azure services.
-- Introduce cloud-based PostgreSQL hosting.
-- Expand historical weather analytics.
-- Implement automated data quality reporting.
+This is an actively developed project. The weather ETL pipeline, PostgreSQL integration, dashboard query layer, role permissions, city-level query scoping, user city assignments and invitation/OTP service have been developed incrementally.
 
-## 20. Data Source
+The following should be treated as verification or follow-up work unless confirmed complete in the current branch:
 
-Open-Meteo API:
+- Full end-to-end invitation UI and SMTP verification.
+- First-run Super Admin provisioning procedure.
+- Complete audit-log implementation and review interface.
+- Production-grade session hardening and login rate limiting.
+- Production deployment, cloud infrastructure and operational monitoring.
+- Final verification of all documentation against the deployed configuration.
 
-https://open-meteo.com/
-
-Historical weather API:
-
-https://archive-api.open-meteo.com/v1/archive
-
-Weather data is provided by Open-Meteo under its applicable data and API terms.
-
-## 21. Project Status
-
-**Development project — actively being developed.**
-
-The project focuses on building a reliable and maintainable data engineering application using Python, PostgreSQL, automated testing, data quality validation, analytics, authentication and role-based access control.
-
-The implementation is developed incrementally, with emphasis on clean code, modular architecture, data integrity, testing and practical engineering principles.
+See `CHANGELOG.md` for the development history and planned work.

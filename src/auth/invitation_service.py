@@ -4,27 +4,26 @@ import hmac
 import os
 import secrets
 
-
-from urllib.parse import quote
-from src.auth.email_service import send_email
-from urllib.parse import quote
-
-from src.auth.email_service import send_email
-
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 
 from dotenv import load_dotenv
 from sqlalchemy.exc import IntegrityError
+
+from src.auth.email_service import send_email
 
 from src.auth.permissions import (
     Permission,
     Role,
     require_permission,
+    is_super_admin,
 )
 
 from src.auth.repository import (
     create_invitation as save_invitation,
     get_user_by_email,
+    get_user_city_ids,
+    get_all_cities,
     verify_invitation_otp,
     activate_invitation as activate_user_invitation,
     revoke_invitation,
@@ -42,6 +41,9 @@ OTP_MAX_ATTEMPTS = 5
 
 def _validate_email(email: str) -> str:
     """Normalize and validate an email address."""
+
+    if not isinstance(email, str):
+        raise ValueError("Enter a valid email address.")
 
     email = email.strip().lower()
 
@@ -79,21 +81,71 @@ def _hash_otp(otp: str) -> str:
     ).hexdigest()
 
 
+def _validate_invitation_city(
+    actor: dict,
+    city_id: int,
+) -> None:
+    """
+    Validate the invitation city.
+
+    Super admins can select any existing city.
+    Admins can only select cities assigned to them.
+    """
+
+    if (
+        city_id is None
+        or isinstance(city_id, bool)
+        or not isinstance(city_id, int)
+        or city_id <= 0
+    ):
+        raise ValueError(
+            "Select a valid city for this user."
+        )
+
+    cities = get_all_cities()
+
+    valid_city_ids = {
+        city["city_id"]
+        for city in cities
+    }
+
+    if city_id not in valid_city_ids:
+        raise ValueError(
+            "The selected city does not exist."
+        )
+
+    if not is_super_admin(actor):
+        assigned_city_ids = get_user_city_ids(
+            actor["user_id"]
+        )
+
+        if city_id not in assigned_city_ids:
+            raise PermissionError(
+                "You cannot invite users into a city "
+                "outside your assigned access."
+            )
+
+
 def create_user_invitation(
     actor: dict,
     email: str,
     role: str,
     city_id: int,
 ):
-    """Create an invitation with a token, OTP and city assignment."""
+    """
+    Create an invitation with a token, OTP and city assignment.
 
-    require_permission(actor, Permission.CREATE_USERS)
+    Enforces role-level and city-level authorization.
+    """
+
+    require_permission(
+        actor,
+        Permission.CREATE_USERS,
+    )
 
     email = _validate_email(email)
 
-    if not city_id:
-        raise ValueError("Select a city for this user.")
-
+    # Validate the requested role.
     valid_roles = {
         item.value for item in Role
     }
@@ -101,6 +153,7 @@ def create_user_invitation(
     if role not in valid_roles:
         raise ValueError("Invalid role.")
 
+    # Enforce elevated role permissions.
     if role == Role.ADMIN.value:
         require_permission(
             actor,
@@ -113,11 +166,19 @@ def create_user_invitation(
             Permission.MANAGE_SUPER_ADMINS,
         )
 
+    # Validate city existence and actor's city permissions.
+    _validate_invitation_city(
+        actor=actor,
+        city_id=city_id,
+    )
+
+    # Prevent invitations for existing accounts.
     if get_user_by_email(email):
         raise ValueError(
             "An account with this email already exists."
         )
 
+    # Generate invitation credentials.
     token = secrets.token_urlsafe(32)
 
     otp = f"{secrets.randbelow(1_000_000):06d}"
@@ -135,6 +196,7 @@ def create_user_invitation(
         minutes=OTP_EXPIRY_MINUTES
     )
 
+    # Persist invitation.
     try:
         invitation = save_invitation(
             email=email,
@@ -185,7 +247,8 @@ def verify_user_invitation_otp(
 
     if not verified:
         raise ValueError(
-            "The OTP is invalid, expired, or the maximum number of attempts has been reached."
+            "The OTP is invalid, expired, or the maximum "
+            "number of attempts has been reached."
         )
 
     return True
@@ -243,7 +306,6 @@ def activate_user_account(
         "role": user["role"],
         "is_active": user["is_active"],
     }
-
 
 
 def create_and_send_invitation(
@@ -307,7 +369,7 @@ Your six-digit OTP:
 Security information:
 - This invitation expires in 24 hours.
 - The OTP expires in 10 minutes.
-- You have a maximum of 5 OTP verification attempts.
+- You have a maximum of {OTP_MAX_ATTEMPTS} OTP verification attempts.
 - Do not share this email or its activation credentials.
 
 If you were not expecting this invitation, ignore this email.
