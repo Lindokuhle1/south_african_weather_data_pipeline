@@ -23,11 +23,6 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from dashboard.admin import render_admin_dashboard
 
-from src.auth.permissions import (
-    Permission,
-    has_permission,
-)
-
 from dashboard.auth_ui import (
     render_login_page,
     render_activation_page,
@@ -67,6 +62,16 @@ from dashboard.queries import (
     get_weather_measurements_count,
 )
 
+from src.auth.permissions import (
+    Permission,
+    has_permission,
+)
+
+from src.auth.repository import (
+    get_user_city_ids,
+    get_all_cities,
+)
+
 
 # --------------------------------------------------
 # PAGE CONFIGURATION
@@ -104,7 +109,6 @@ if "weather_page" not in st.session_state:
 
 if not st.session_state["authenticated"]:
 
-    # Hide dashboard sidebar before login.
     st.markdown(
         """
         <style>
@@ -116,7 +120,10 @@ if not st.session_state["authenticated"]:
         unsafe_allow_html=True,
     )
 
-    auth_page = st.session_state.get("auth_page", "login")
+    auth_page = st.session_state.get(
+        "auth_page",
+        "login",
+    )
 
     if auth_page == "activate":
 
@@ -128,8 +135,8 @@ if not st.session_state["authenticated"]:
 
         render_login_page()
 
-    # Stop execution before dashboard queries.
     st.stop()
+
 
 # --------------------------------------------------
 # AUTHENTICATED USER
@@ -165,8 +172,6 @@ if has_permission(current_user, Permission.VIEW_USERS):
 if "app_navigation" not in st.session_state:
     st.session_state["app_navigation"] = "Weather Dashboard"
 
-# Reset navigation if the user's permissions no longer
-# allow access to the selected page.
 if st.session_state["app_navigation"] not in page_options:
     st.session_state["app_navigation"] = "Weather Dashboard"
 
@@ -189,11 +194,86 @@ if selected_page == "User Administration":
 
     if has_permission(current_user, Permission.VIEW_USERS):
         render_admin_dashboard(current_user)
-    else:
-        st.error("You do not have permission to access this page.")
 
-    # Prevent weather dashboard code from executing.
+    else:
+        st.error(
+            "You do not have permission to access this page."
+        )
+
     st.stop()
+
+
+# --------------------------------------------------
+# CITY ACCESS CONTROL
+# Only resolve weather permissions after page routing.
+# This allows administrators to manage users even if
+# they have not been assigned weather-data access.
+# --------------------------------------------------
+
+is_super_admin = current_user["role"] == "super_admin"
+
+try:
+
+    if is_super_admin:
+
+        # Empty list is intentional.
+        # The SQL query uses is_super_admin to allow all cities.
+        allowed_city_ids = []
+
+    else:
+
+        allowed_city_ids = get_user_city_ids(
+            current_user["user_id"]
+        )
+
+    all_cities = get_all_cities()
+
+    if is_super_admin:
+
+        accessible_cities = all_cities
+
+    else:
+
+        assigned_city_ids = set(allowed_city_ids)
+
+        accessible_cities = [
+            city
+            for city in all_cities
+            if city["city_id"] in assigned_city_ids
+        ]
+
+except Exception as error:
+
+    st.error(
+        "Unable to resolve your city access permissions."
+    )
+
+    st.exception(error)
+    st.stop()
+
+
+# --------------------------------------------------
+# DENY USERS WITHOUT CITY ASSIGNMENTS
+# --------------------------------------------------
+
+if not is_super_admin and not accessible_cities:
+
+    st.warning(
+        "Your account has not been assigned access to any city. "
+        "Contact an administrator."
+    )
+
+    st.stop()
+
+
+# --------------------------------------------------
+# ACCESSIBLE CITY NAMES
+# --------------------------------------------------
+
+accessible_city_names = [
+    city["city_name"]
+    for city in accessible_cities
+]
 
 
 # --------------------------------------------------
@@ -215,13 +295,22 @@ st.divider()
 # --------------------------------------------------
 
 try:
-    date_range_data = get_weather_date_range()
+
+    date_range_data = get_weather_date_range(
+        allowed_city_ids=allowed_city_ids,
+        is_super_admin=is_super_admin,
+    )
 
     if (
         date_range_data.empty
         or date_range_data.iloc[0]["min_date"] is None
     ):
-        st.warning("No weather data is currently available.")
+
+        st.warning(
+            "No weather data is currently available "
+            "for your assigned cities."
+        )
+
         st.stop()
 
     min_available_date = pd.to_datetime(
@@ -233,7 +322,11 @@ try:
     ).date()
 
 except Exception as error:
-    st.error("Unable to retrieve the available weather date range.")
+
+    st.error(
+        "Unable to retrieve the available weather date range."
+    )
+
     st.exception(error)
     st.stop()
 
@@ -246,7 +339,10 @@ st.sidebar.header("Dashboard Filters")
 
 today = date.today()
 
-default_end_date = min(today, max_available_date)
+default_end_date = min(
+    today,
+    max_available_date,
+)
 
 default_start_date = max(
     min_available_date,
@@ -268,7 +364,11 @@ end_date = st.sidebar.date_input(
 )
 
 if start_date > end_date:
-    st.sidebar.error("Start date cannot be after end date.")
+
+    st.sidebar.error(
+        "Start date cannot be after end date."
+    )
+
     st.stop()
 
 
@@ -282,16 +382,13 @@ query_end_date = end_date + timedelta(days=1)
 
 city_options = [
     "All Cities",
-    "Bloemfontein",
-    "Cape Town",
-    "Durban",
-    "Johannesburg",
-    "Pretoria",
+    *accessible_city_names,
 ]
 
 selected_city = st.sidebar.selectbox(
     "Select City",
-    city_options,
+    options=city_options,
+    key="weather_city_filter",
 )
 
 city_filter = (
@@ -307,7 +404,9 @@ city_filter = (
 
 st.sidebar.divider()
 
-st.sidebar.subheader("Chart Configuration")
+st.sidebar.subheader(
+    "Chart Configuration"
+)
 
 aggregation_options = {
     "Hourly": "hour",
@@ -332,40 +431,62 @@ aggregation_interval = aggregation_options[
 # --------------------------------------------------
 
 @st.cache_data(ttl=60)
-def load_dashboard_data(start, end, city):
+def load_dashboard_data(
+    start,
+    end,
+    city,
+    user_id,
+    allowed_city_ids,
+    is_super_admin,
+):
+
+    access_scope = {
+        "allowed_city_ids": list(allowed_city_ids),
+        "is_super_admin": is_super_admin,
+    }
 
     summary = get_weather_summary(
         start,
         end,
         city,
+        **access_scope,
     )
 
     timeseries = get_weather_timeseries(
         start,
         end,
         city,
+        **access_scope,
     )
 
     daily_trends = get_daily_weather_trends(
         start,
         end,
         city,
+        **access_scope,
     )
 
     city_comparison = get_city_comparison(
         start,
         end,
+        allowed_city_ids=allowed_city_ids,
+        is_super_admin=is_super_admin,
     )
 
     precipitation = get_precipitation_analysis(
         start,
         end,
         city,
+        **access_scope,
     )
 
-    ingestion_status = get_ingestion_status()
+    ingestion_status = get_ingestion_status(
+        **access_scope,
+    )
 
-    data_quality = get_data_quality_summary()
+    data_quality = get_data_quality_summary(
+        **access_scope,
+    )
 
     return (
         summary,
@@ -379,18 +500,37 @@ def load_dashboard_data(start, end, city):
 
 
 @st.cache_data(ttl=60)
-def load_aggregated_weather(start, end, city, interval):
+def load_aggregated_weather(
+    start,
+    end,
+    city,
+    interval,
+    user_id,
+    allowed_city_ids,
+    is_super_admin,
+):
 
     return get_weather_aggregated(
         start_date=start,
         end_date=end,
         city=city,
         interval=interval,
+        allowed_city_ids=allowed_city_ids,
+        is_super_admin=is_super_admin,
     )
 
 
 @st.cache_data(ttl=60)
-def load_weather_page(start, end, city, page, page_size):
+def load_weather_page(
+    start,
+    end,
+    city,
+    page,
+    page_size,
+    user_id,
+    allowed_city_ids,
+    is_super_admin,
+):
 
     return get_weather_measurements_paginated(
         start_date=start,
@@ -398,19 +538,35 @@ def load_weather_page(start, end, city, page, page_size):
         city=city,
         page=page,
         page_size=page_size,
+        allowed_city_ids=allowed_city_ids,
+        is_super_admin=is_super_admin,
     )
 
 
 @st.cache_data(ttl=60)
-def load_weather_count(start, end, city):
+def load_weather_count(
+    start,
+    end,
+    city,
+    user_id,
+    allowed_city_ids,
+    is_super_admin,
+):
 
     result = get_weather_measurements_count(
         start_date=start,
         end_date=end,
         city=city,
+        allowed_city_ids=allowed_city_ids,
+        is_super_admin=is_super_admin,
     )
 
-    return int(result.iloc[0]["total_records"])
+    if result.empty:
+        return 0
+
+    return int(
+        result.iloc[0]["total_records"]
+    )
 
 
 # --------------------------------------------------
@@ -431,11 +587,17 @@ try:
         start_date,
         query_end_date,
         city_filter,
+        current_user["user_id"],
+        allowed_city_ids,
+        is_super_admin,
     )
 
 except Exception as error:
 
-    st.error("Unable to load dashboard data.")
+    st.error(
+        "Unable to load dashboard data."
+    )
+
     st.exception(error)
     st.stop()
 
@@ -447,8 +609,13 @@ except Exception as error:
 st.header("Weather Overview")
 
 if summary.empty:
-    st.warning("No weather summary data is available.")
+
+    st.warning(
+        "No weather summary data is available."
+    )
+
 else:
+
     render_kpis(summary)
 
 st.divider()
@@ -463,10 +630,12 @@ st.header("Weather Trends")
 col1, col2 = st.columns(2)
 
 with col1:
+
     st.subheader("Temperature")
     render_temperature_chart(timeseries)
 
 with col2:
+
     st.subheader("Humidity")
     render_humidity_chart(timeseries)
 
@@ -493,9 +662,11 @@ st.header("Daily Weather Analytics")
 col1, col2 = st.columns(2)
 
 with col1:
+
     render_daily_weather_chart(daily_trends)
 
 with col2:
+
     render_precipitation_chart(precipitation)
 
 st.divider()
@@ -541,6 +712,9 @@ try:
         start_date,
         query_end_date,
         city_filter,
+        current_user["user_id"],
+        allowed_city_ids,
+        is_super_admin,
     )
 
     total_pages = max(
@@ -559,6 +733,7 @@ try:
             "Previous",
             disabled=st.session_state.weather_page <= 1,
         ):
+
             st.session_state.weather_page -= 1
             st.rerun()
 
@@ -575,6 +750,7 @@ try:
             "Next",
             disabled=st.session_state.weather_page >= total_pages,
         ):
+
             st.session_state.weather_page += 1
             st.rerun()
 
@@ -584,6 +760,9 @@ try:
         city_filter,
         st.session_state.weather_page,
         page_size,
+        current_user["user_id"],
+        allowed_city_ids,
+        is_super_admin,
     )
 
     render_weather_table(weather_page)
@@ -595,7 +774,10 @@ try:
 
 except Exception as error:
 
-    st.error("Unable to load paginated weather measurements.")
+    st.error(
+        "Unable to load paginated weather measurements."
+    )
+
     st.exception(error)
 
 
@@ -604,9 +786,13 @@ st.divider()
 
 # --------------------------------------------------
 # DATA EXPORT
+# Export data comes from already-scoped dashboard queries.
 # --------------------------------------------------
 
-if has_permission(current_user, Permission.EXPORT_REPORTS):
+if has_permission(
+    current_user,
+    Permission.EXPORT_REPORTS,
+):
 
     st.header("Export Data")
 
@@ -659,6 +845,9 @@ try:
         query_end_date,
         city_filter,
         aggregation_interval,
+        current_user["user_id"],
+        allowed_city_ids,
+        is_super_admin,
     )
 
     if aggregated_weather.empty:
@@ -682,7 +871,10 @@ try:
 
 except Exception as error:
 
-    st.error("Unable to load aggregated weather data.")
+    st.error(
+        "Unable to load aggregated weather data."
+    )
+
     st.exception(error)
 
 
