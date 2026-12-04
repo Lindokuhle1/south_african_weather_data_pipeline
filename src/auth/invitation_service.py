@@ -34,6 +34,7 @@ from src.auth.security import hash_password
 
 load_dotenv()
 
+
 INVITATION_EXPIRY_HOURS = 24
 OTP_EXPIRY_MINUTES = 10
 OTP_MAX_ATTEMPTS = 5
@@ -86,15 +87,19 @@ def _validate_invitation_city(
     city_id: int,
 ) -> None:
     """
-    Validate the invitation city.
+    Validate the invitation city and actor's city permissions.
 
     Super admins can select any existing city.
     Admins can only select cities assigned to them.
     """
 
+    if city_id is None:
+        raise ValueError(
+            "Select a city for this user."
+        )
+
     if (
-        city_id is None
-        or isinstance(city_id, bool)
+        isinstance(city_id, bool)
         or not isinstance(city_id, int)
         or city_id <= 0
     ):
@@ -151,9 +156,11 @@ def create_user_invitation(
     }
 
     if role not in valid_roles:
-        raise ValueError("Invalid role.")
+        raise ValueError(
+            "Invalid role."
+        )
 
-    # Enforce elevated role permissions.
+    # Enforce elevated-role permissions.
     if role == Role.ADMIN.value:
         require_permission(
             actor,
@@ -166,17 +173,17 @@ def create_user_invitation(
             Permission.MANAGE_SUPER_ADMINS,
         )
 
-    # Validate city existence and actor's city permissions.
-    _validate_invitation_city(
-        actor=actor,
-        city_id=city_id,
-    )
-
     # Prevent invitations for existing accounts.
     if get_user_by_email(email):
         raise ValueError(
             "An account with this email already exists."
         )
+
+    # Validate city existence and actor's city permissions.
+    _validate_invitation_city(
+        actor=actor,
+        city_id=city_id,
+    )
 
     # Generate invitation credentials.
     token = secrets.token_urlsafe(32)
@@ -262,10 +269,14 @@ def activate_user_account(
     """Activate an account after successful OTP verification."""
 
     if not token or not password or not confirm_password:
-        raise ValueError("All fields are required.")
+        raise ValueError(
+            "All fields are required."
+        )
 
     if password != confirm_password:
-        raise ValueError("Passwords do not match.")
+        raise ValueError(
+            "Passwords do not match."
+        )
 
     password_bytes = password.encode("utf-8")
 

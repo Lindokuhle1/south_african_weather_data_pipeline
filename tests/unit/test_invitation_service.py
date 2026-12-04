@@ -1,3 +1,4 @@
+
 from unittest.mock import patch
 
 import pytest
@@ -7,17 +8,7 @@ from src.auth.invitation_service import (
     create_and_send_invitation,
     verify_user_invitation_otp,
     activate_user_account,
-)
-
-
-from unittest.mock import patch
-
-import pytest
-
-from src.auth.invitation_service import (
-    create_user_invitation,
-    verify_user_invitation_otp,
-    activate_user_account,
+    _hash_token,
 )
 
 
@@ -31,15 +22,53 @@ def super_admin():
     }
 
 
+@pytest.fixture
+def admin():
+    return {
+        "user_id": 2,
+        "email": "cityadmin@example.com",
+        "role": "admin",
+        "is_active": True,
+    }
+
+
+@pytest.fixture
+def available_cities():
+    return [
+        {
+            "city_id": 1,
+            "city_name": "Cape Town",
+            "country": "South Africa",
+        },
+        {
+            "city_id": 2,
+            "city_name": "Durban",
+            "country": "South Africa",
+        },
+        {
+            "city_id": 3,
+            "city_name": "Johannesburg",
+            "country": "South Africa",
+        },
+    ]
+
+
 # --------------------------------------------------
 # INVITATION CREATION
 # --------------------------------------------------
 
-def test_create_user_invitation_success(super_admin):
+def test_create_user_invitation_success(
+    super_admin,
+    available_cities,
+):
     with (
         patch(
             "src.auth.invitation_service.get_user_by_email",
             return_value=None,
+        ),
+        patch(
+            "src.auth.invitation_service.get_all_cities",
+            return_value=available_cities,
         ),
         patch(
             "src.auth.invitation_service.save_invitation"
@@ -117,6 +146,180 @@ def test_create_invitation_rejects_missing_city(super_admin):
             role="viewer",
             city_id=None,
         )
+
+
+def test_create_invitation_rejects_nonexistent_city(
+    super_admin,
+    available_cities,
+):
+    with (
+        patch(
+            "src.auth.invitation_service.get_user_by_email",
+            return_value=None,
+        ),
+        patch(
+            "src.auth.invitation_service.get_all_cities",
+            return_value=available_cities,
+        ),
+    ):
+        with pytest.raises(ValueError, match="does not exist"):
+            create_user_invitation(
+                actor=super_admin,
+                email="newuser@example.com",
+                role="viewer",
+                city_id=99,
+            )
+
+
+@pytest.mark.parametrize(
+    "invalid_city_id",
+    [
+        0,
+        -1,
+        "2",
+        2.5,
+        True,
+        False,
+    ],
+)
+def test_create_invitation_rejects_invalid_city_id(
+    super_admin,
+    invalid_city_id,
+):
+    with (
+        patch(
+            "src.auth.invitation_service.get_user_by_email",
+            return_value=None,
+        ),
+        patch(
+            "src.auth.invitation_service.get_all_cities",
+        ) as get_all_cities,
+    ):
+        with pytest.raises(ValueError, match="valid city"):
+            create_user_invitation(
+                actor=super_admin,
+                email="newuser@example.com",
+                role="viewer",
+                city_id=invalid_city_id,
+            )
+
+        get_all_cities.assert_not_called()
+
+
+def test_super_admin_can_invite_into_any_existing_city(
+    super_admin,
+    available_cities,
+):
+    with (
+        patch(
+            "src.auth.invitation_service.get_user_by_email",
+            return_value=None,
+        ),
+        patch(
+            "src.auth.invitation_service.get_all_cities",
+            return_value=available_cities,
+        ),
+        patch(
+            "src.auth.invitation_service.save_invitation",
+            return_value={
+                "invitation_id": 1,
+                "email": "newuser@example.com",
+                "role": "viewer",
+                "city_id": 3,
+            },
+        ),
+        patch(
+            "src.auth.invitation_service.secrets.randbelow",
+            return_value=123456,
+        ),
+        patch(
+            "src.auth.invitation_service._hash_otp",
+            return_value="hashed-otp",
+        ),
+    ):
+        result = create_user_invitation(
+            actor=super_admin,
+            email="newuser@example.com",
+            role="viewer",
+            city_id=3,
+        )
+
+    assert result["invitation"]["city_id"] == 3
+
+
+def test_admin_can_invite_into_assigned_city(
+    admin,
+    available_cities,
+):
+    with (
+        patch(
+            "src.auth.invitation_service.get_user_by_email",
+            return_value=None,
+        ),
+        patch(
+            "src.auth.invitation_service.get_all_cities",
+            return_value=available_cities,
+        ),
+        patch(
+            "src.auth.invitation_service.get_user_city_ids",
+            return_value=[1, 2],
+        ),
+        patch(
+            "src.auth.invitation_service.save_invitation",
+            return_value={
+                "invitation_id": 2,
+                "email": "newuser@example.com",
+                "role": "viewer",
+                "city_id": 2,
+            },
+        ),
+        patch(
+            "src.auth.invitation_service.secrets.randbelow",
+            return_value=123456,
+        ),
+        patch(
+            "src.auth.invitation_service._hash_otp",
+            return_value="hashed-otp",
+        ),
+    ):
+        result = create_user_invitation(
+            actor=admin,
+            email="newuser@example.com",
+            role="viewer",
+            city_id=2,
+        )
+
+    assert result["invitation"]["city_id"] == 2
+
+
+def test_admin_cannot_invite_into_unassigned_city(
+    admin,
+    available_cities,
+):
+    with (
+        patch(
+            "src.auth.invitation_service.get_user_by_email",
+            return_value=None,
+        ),
+        patch(
+            "src.auth.invitation_service.get_all_cities",
+            return_value=available_cities,
+        ),
+        patch(
+            "src.auth.invitation_service.get_user_city_ids",
+            return_value=[1, 2],
+        ),
+    ):
+        with pytest.raises(
+            PermissionError,
+            match="outside your assigned access",
+        ):
+            create_user_invitation(
+                actor=admin,
+                email="newuser@example.com",
+                role="viewer",
+                city_id=3,
+            )
 
 
 # --------------------------------------------------
@@ -243,7 +446,6 @@ def test_activate_user_account_rejects_invalid_invitation():
             )
 
 
-
 # --------------------------------------------------
 # INVITATION EMAIL DELIVERY
 # --------------------------------------------------
@@ -302,7 +504,7 @@ def test_create_and_send_invitation_success(super_admin):
     assert result["role"] == "viewer"
     assert result["city_id"] == 2
 
-    # Raw credentials must not be returned to the admin.
+    # Raw credentials must not be returned to the administrator.
     assert "token" not in result
     assert "otp" not in result
 
@@ -349,4 +551,6 @@ def test_create_and_send_invitation_revokes_on_email_failure(
                 city_id=2,
             )
 
-from src.auth.invitation_service import _hash_token
+    revoke_invitation.assert_called_once_with(
+        _hash_token("test-invitation-token")
+    )
