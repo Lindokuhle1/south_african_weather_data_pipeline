@@ -150,3 +150,54 @@ def test_execute_query_returns_dataframe():
     pd.testing.assert_frame_equal(result, expected)
     mock_read_sql.assert_called_once()
     mock_engine.dispose.assert_called_once()
+
+
+def test_weather_query_denies_user_with_no_assigned_cities(
+    mock_query_execution,
+):
+    mock_query_execution.return_value = pd.DataFrame()
+
+    result = queries.get_weather_timeseries(
+        allowed_city_ids=[],
+        is_super_admin=False,
+    )
+
+    assert result.empty
+
+    sql, params = mock_query_execution.call_args.args
+
+    assert params["allowed_city_ids"] == []
+    assert params["is_super_admin"] is False
+    assert "c.city_id = ANY(CAST(:allowed_city_ids AS INTEGER[]))" in str(sql)
+
+
+def test_weather_query_restricts_user_to_assigned_cities(
+    mock_query_execution,
+):
+    mock_query_execution.return_value = pd.DataFrame()
+
+    queries.get_weather_timeseries(
+        allowed_city_ids=[1, 3],
+        is_super_admin=False,
+    )
+
+    _, params = mock_query_execution.call_args.args
+
+    assert params["allowed_city_ids"] == [1, 3]
+    assert params["is_super_admin"] is False
+
+
+def test_weather_query_allows_super_admin_access(
+    mock_query_execution,
+):
+    mock_query_execution.return_value = pd.DataFrame()
+
+    queries.get_weather_timeseries(
+        allowed_city_ids=[],
+        is_super_admin=True,
+    )
+
+    _, params = mock_query_execution.call_args.args
+
+    assert params["allowed_city_ids"] == []
+    assert params["is_super_admin"] is True
