@@ -7,6 +7,12 @@ from src.auth.admin_service import (
     create_managed_user,
     change_user_role,
     change_user_status,
+    change_user_city_access,
+)
+
+from src.auth.repository import (
+    get_all_cities,
+    get_user_city_ids,
 )
 
 from src.auth.permissions import (
@@ -32,6 +38,22 @@ def get_assignable_roles(user):
         ])
 
     return roles
+
+
+def get_city_access_roles(user):
+    """Return roles whose city assignments the actor can manage."""
+
+    if is_super_admin(user):
+        return [
+            Role.ADMIN.value,
+            Role.ANALYST.value,
+            Role.VIEWER.value,
+        ]
+
+    return [
+        Role.ANALYST.value,
+        Role.VIEWER.value,
+    ]
 
 
 def render_admin_dashboard(user):
@@ -127,7 +149,8 @@ def render_admin_dashboard(user):
 
                 if created_user:
                     st.success(
-                        f"Account created successfully for {email.strip().lower()}."
+                        f"Account created successfully for "
+                        f"{email.strip().lower()}."
                     )
                     st.rerun()
 
@@ -137,7 +160,9 @@ def render_admin_dashboard(user):
                 st.error(str(error))
 
             except Exception:
-                st.error("An unexpected error occurred while creating the account.")
+                st.error(
+                    "An unexpected error occurred while creating the account."
+                )
 
     else:
         st.info("You do not have permission to create user accounts.")
@@ -220,9 +245,9 @@ def render_admin_dashboard(user):
     # CHANGE ROLE
     # --------------------------------------------------
 
-    allowed_roles = get_assignable_roles(user)
-
     st.markdown("**Change Account Role**")
+
+    allowed_roles = get_assignable_roles(user)
 
     if target_role not in allowed_roles:
         st.warning(
@@ -258,6 +283,115 @@ def render_admin_dashboard(user):
     st.divider()
 
     # --------------------------------------------------
+    # CITY ACCESS MANAGEMENT
+    # --------------------------------------------------
+
+    st.markdown("**City Access Management**")
+
+    city_access_roles = get_city_access_roles(user)
+
+    if target_role not in city_access_roles:
+        st.info(
+            "You cannot manage city assignments for this user's role."
+        )
+
+    else:
+        try:
+            cities = get_all_cities()
+
+            assigned_city_ids = get_user_city_ids(
+                target_user_id
+            )
+
+            city_lookup = {
+                city["city_id"]: (
+                    f'{city["city_name"]} ({city["country"]})'
+                )
+                for city in cities
+            }
+
+            available_city_ids = [
+                city["city_id"]
+                for city in cities
+            ]
+
+            st.caption(
+                "Select the cities this user is permitted to access. "
+                "Submitting an empty selection revokes all city access."
+            )
+
+            unknown_assignments = (
+                set(assigned_city_ids) - set(available_city_ids)
+            )
+
+            if unknown_assignments:
+                st.warning(
+                    "Some assigned city IDs no longer exist in the "
+                    "available city list."
+                )
+
+            valid_assigned_ids = [
+                city_id
+                for city_id in assigned_city_ids
+                if city_id in city_lookup
+            ]
+
+            with st.form("city_access_form"):
+
+                selected_city_ids = st.multiselect(
+                    "Assigned cities",
+                    options=available_city_ids,
+                    default=valid_assigned_ids,
+                    format_func=lambda city_id: (
+                        city_lookup[city_id]
+                    ),
+                )
+
+                submitted_access = st.form_submit_button(
+                    "Save City Access",
+                    use_container_width=True,
+                )
+
+            if submitted_access:
+                try:
+                    change_user_city_access(
+                        actor=user,
+                        target_user_id=target_user_id,
+                        city_ids=selected_city_ids,
+                    )
+
+                    st.success(
+                        "City access assignments updated successfully."
+                    )
+                    st.rerun()
+
+                except (ValueError, PermissionError) as error:
+                    st.error(str(error))
+
+                except Exception:
+                    st.error(
+                        "Unable to update city access assignments."
+                    )
+
+            if valid_assigned_ids:
+                st.write("Currently assigned cities:")
+
+                for city_id in valid_assigned_ids:
+                    st.write(f"- {city_lookup[city_id]}")
+
+            else:
+                st.warning(
+                    "This user currently has no assigned cities."
+                )
+
+        except Exception:
+            st.error(
+                "Unable to load city access information."
+            )
+
+    st.divider()
+
+    # --------------------------------------------------
     # ACCOUNT STATUS
     # --------------------------------------------------
 
@@ -270,7 +404,9 @@ def render_admin_dashboard(user):
     )
 
     if selected_user["role"] == Role.SUPER_ADMIN.value:
-        st.info("Super admin accounts cannot be modified through this operation.")
+        st.info(
+            "Super admin accounts cannot be modified through this operation."
+        )
 
     elif st.button(
         "Deactivate Account" if current_status

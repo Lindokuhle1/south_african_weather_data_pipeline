@@ -1,130 +1,133 @@
+# Contributing
 
-# System Architecture
+Thank you for contributing to the South African Weather Data Pipeline. Keep changes focused, testable and consistent with the existing architecture.
 
-## 1. Overview
+## Development setup
 
-The South African Weather Data Pipeline is a Python-based ETL application that extracts hourly weather observations from Open-Meteo, transforms and validates the data, and loads it into PostgreSQL.
+1. Clone the repository and enter the project directory.
+2. Create and activate a virtual environment:
 
-The application supports five South African cities and provides automated execution, ingestion tracking, logging and automated testing.
+   ```bash
+   python -m venv .venv
+   source .venv/bin/activate
+   ```
 
-## 2. Architecture Diagram
+3. Install dependencies:
 
-```mermaid
-flowchart TD
-    A[Open-Meteo API] --> B[Extraction Layer]
-    B --> C[Transformation Layer]
-    C --> D[Validation Layer]
-    D --> E[Loading Layer]
-    E --> F[(PostgreSQL)]
+   ```bash
+   python -m pip install -r requirements.txt
+   ```
 
-    F --> G[Weather Measurements]
-    F --> H[Cities]
-    F --> I[Ingestion Logs]
+4. Create a local environment file:
 
-    J[APScheduler] --> K[Pipeline Orchestrator]
-    K --> B
+   ```bash
+   cp .env.example .env
+   ```
 
-    L[Python Logging] --> M[Application Log File]
+5. Configure the database and application settings locally.
+6. Start the PostgreSQL service:
+
+   ```bash
+   docker compose up -d
+   docker compose ps
+   ```
+
+7. Initialise or migrate the database using the instructions for the current branch. Review `migrations/README` and the SQL migration directory before applying changes.
+
+Do not commit `.env`, database dumps containing real user data, credentials, invitation tokens or OTP values.
+
+## Architecture and coding standards
+
+- Follow PEP 8 and use descriptive names.
+- Keep extraction, transformation, validation and loading responsibilities separate.
+- Keep Streamlit presentation code separate from authentication, authorization and data-access logic.
+- Put reusable business rules in service modules.
+- Keep database access in repository/query modules.
+- Use parameterised SQL; do not interpolate untrusted values into SQL strings.
+- Use database transactions for operations that must succeed or fail as a unit.
+- Avoid duplicating permission or city-scope checks in multiple inconsistent places.
+- Treat the service and query layers as security boundaries. UI restrictions are not authorization.
+- Do not log credentials, passwords, invitation tokens, OTP values or secrets.
+- Update documentation when behaviour, schema, configuration or operational procedures change.
+
+## Authorization requirements
+
+Changes affecting user management or weather data access must preserve the current access model:
+
+- Super Admin has the highest administrative privileges.
+- Admin can manage ordinary users but cannot assign elevated administrator roles.
+- Admins can invite or assign users only within their own city scope.
+- Analysts and Viewers can access only their assigned cities.
+- Users with no city assignments must not receive unrestricted access.
+- Every dashboard query and export must enforce the authenticated user's city scope.
+- Cache keys must not allow data to leak across users or access scopes.
+
+Add tests for both allowed and denied operations. Test service-layer authorization directly; do not test only whether a UI control is visible.
+
+## Invitation and activation requirements
+
+Invitation changes must preserve these rules:
+
+- Validate the email, role and selected city.
+- Validate that the city exists.
+- Enforce the inviter's role and city permissions in the service layer.
+- Store token and OTP hashes, not plain credentials.
+- Require successful OTP verification before account activation.
+- Enforce invitation and OTP expiry.
+- Apply the invitation's initial city assignment when activating the account.
+- Revoke an invitation, where possible, if email delivery fails.
+- Never expose an invitee's password to the administrator.
+
+## Database changes
+
+- Review existing SQL and Alembic migrations before adding a schema change.
+- Prefer forward, explicit migrations.
+- Avoid editing an already-applied migration in a way that would make existing databases inconsistent.
+- Include foreign keys, uniqueness constraints and indexes where required by the data model.
+- Test migration behaviour against a disposable development/test database.
+- Document the correct migration order and any required backfill.
+
+## Testing
+
+Run relevant unit tests:
+
+```bash
+python -m pytest -v tests/unit/
 ```
 
-## 3. Application Layers
+Run integration tests:
 
-### Extraction Layer
+```bash
+python -m pytest -v tests/integration/
+```
 
-Responsible for communicating with the Open-Meteo API.
+Run the complete suite:
 
-Responsibilities:
-- Construct API requests.
-- Retrieve hourly weather observations.
-- Handle HTTP errors.
-- Retry temporary request failures.
+```bash
+python -m pytest -v
+```
 
-### Transformation Layer
+Compile Python modules:
 
-Uses Pandas to convert API responses into structured tabular data.
+```bash
+python -m compileall -q src dashboard
+```
 
-Responsibilities:
-- Select required weather variables.
-- Rename columns.
-- Convert timestamps to UTC.
-- Convert numeric values.
-- Remove duplicate records.
+For database-dependent tests, use the configured test database. Never run destructive integration tests against production data.
 
-### Validation Layer
+## Pull request checklist
 
-Ensures that extracted and transformed records meet data quality requirements.
+Before submitting a change:
 
-Responsibilities:
-- Validate required columns.
-- Check missing timestamps.
-- Validate temperature ranges.
-- Validate humidity ranges.
-- Detect negative measurements.
-- Detect duplicate records.
+1. Explain the problem and the intended behaviour.
+2. Keep the change focused and consistent with the existing architecture.
+3. Add or update unit tests.
+4. Add or update integration tests where database behaviour changes.
+5. Run the relevant test suite and report the result.
+6. Check that no secrets, local databases or generated files are included.
+7. Update README, architecture documentation and changelog when applicable.
+8. Identify any incomplete work or manual verification still required.
 
-### Loading Layer
+## Reporting issues
 
-Uses SQLAlchemy and PostgreSQL to persist weather measurements.
-
-Responsibilities:
-- Register cities.
-- Insert and update measurements.
-- Track ingestion execution.
-- Record ingestion failures.
-
-### Scheduling Layer
-
-Uses APScheduler to execute the pipeline automatically.
-
-Default schedule:
-- Timezone: Africa/Johannesburg
-- Frequency: Daily
-- Execution time: 06:00
-
-## 4. Database Design
-
-### cities
-
-Stores supported city information.
-
-### weather_measurements
-
-Stores hourly weather observations associated with cities.
-
-### ingestion_logs
-
-Stores pipeline execution history, including:
-- Execution status.
-- Records processed.
-- Start and completion timestamps.
-- Execution duration.
-- Error messages.
-
-## 5. Reliability and Error Handling
-
-The application implements:
-- HTTP retries for temporary API failures.
-- Database transaction management.
-- Data validation before loading.
-- Per-city failure tracking.
-- Application logging.
-- Automated unit and integration testing.
-
-## 6. Development and Deployment
-
-Development environment:
-- Python virtual environment.
-- Docker Compose.
-- PostgreSQL.
-- Local environment configuration.
-
-Continuous Integration:
-- GitHub Actions.
-- Automated unit tests.
-- Automated integration tests.
-- Temporary PostgreSQL service.
-
-Future deployment target:
-- Azure Functions.
-- Azure Database for PostgreSQL.
-- Azure monitoring and alerting.
+Include the relevant command, error output, expected behaviour and actual behaviour. Remove credentials, personal data, tokens and OTPs from logs before sharing them.
